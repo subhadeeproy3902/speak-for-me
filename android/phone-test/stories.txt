@@ -1,0 +1,16 @@
+w1|a|ഗേറ്റ് രാത്രി പത്ത് മണിക്ക് അടയ്ക്കും. അതിനു മുമ്പ് വരണം, ഇല്ലെങ്കിൽ എന്നെ വിളിക്കണം.|The gate closes at 10 at night. Come before that, or else call me.
+w2|b|আজ আমার ফিরতে দেরি হবে, ট্রেন এগারোটায় পৌঁছবে। গেটটা কি একটু খোলা রাখবেন?|I will be late today, the train arrives at 11. Will you keep the gate open?
+w3|a|ശരി, ഇന്നത്തേക്ക് മാത്രം. നാളെ മുതൽ പറ്റില്ല. മെസ്സിലെ ഭക്ഷണം വേണോ? മാസം മൂവായിരത്തി അഞ്ഞൂറ് രൂപ.|OK, only for today. Not from tomorrow. Do you want mess food? 3500 rupees a month.
+w4|b|হ্যাঁ, খাবার লাগবে। আমি মাছ খাই, কিন্তু ডিম খাই না। আর ওয়াইফাইয়ের পাসওয়ার্ডটা দেবেন?|Yes, I need food. I eat fish, but no egg. And will you give me the wifi password?
+m1|b|দাদা, আমরা দোকানের জন্য একটা অ্যাপ বানিয়েছি। অর্ডার সোজা ফোনে চলে আসবে। প্রথম মাস একদম ফ্রি।|Brother, we made an app for shops. Orders come straight to the phone. The first month is completely free.
+m2|a|കമ്മീഷൻ എത്ര ശതമാനമാണ്? മറ്റേ ആപ്പുകാർ ഇരുപത്തഞ്ച് ശതമാനം എടുക്കുന്നുണ്ട്.|What percent is the commission? The other app people take 25 percent.
+m3|b|আমরা মাত্র আট শতাংশ নিই। পছন্দ না হলে যেকোনো সময় বন্ধ করে দিতে পারবেন।|We take only 8 percent. If you do not like it, you can stop any time.
+m4|a|ഇപ്പൊ കുറച്ച് തിരക്കാ. വെള്ളിയാഴ്ച ഉച്ച കഴിഞ്ഞ് വാ, ഞാൻ ചേട്ടനോട് ഒന്ന് ചോദിക്കട്ടെ.|A bit busy now. Come on Friday after noon, let me ask my elder brother.
+f1|a|എടാ, നാളെ വൈകിട്ട് ബീച്ചിൽ പോയാലോ? എല്ലാവരും ഉണ്ടാകും, നീയും വാ.|Hey, shall we go to the beach tomorrow evening? Everybody will be there, you come too.
+f2|b|যাব ভাই, কিন্তু আমার কাছে বাইক নেই। তুই কি আমাকে হোস্টেল থেকে তুলে নিবি?|I will come, brother, but I have no bike. Will you pick me up from the hostel?
+f3|a|അതൊക്കെ ഞാൻ നോക്കിക്കോളാം. അഞ്ചരയ്ക്ക് റെഡിയായി നിൽക്ക്, ലേറ്റ് ആകല്ലേ.|I will take care of that. Be ready at half past five, do not be late.
+f4|b|ঠিক আছে। আর শোন, আমার পেট খারাপ, বাইরের ঝাল খাবার খাব না।|OK. And listen, my stomach is upset, I will not eat spicy food outside.
+e1|a|ആ, ശരി.|Ah, OK.
+e2|b|না, লাগবে না।|No, I do not need it.
+e3|a|എന്റെ നമ്പർ എഴുതിക്കോ. ഒമ്പത്, എട്ട്, നാല്, ഏഴ്, പൂജ്യം, ഒന്ന്, രണ്ട്, മൂന്ന്, നാല്, അഞ്ച്.|Write down my number. 9 8 4 7 0 1 2 3 4 5.
+e4|b|Actually আমার laptop-টা on হচ্ছে না। Repair করাতে কত লাগবে, আর কবে ফেরত পাব?|Actually my laptop does not switch on. What does the repair cost, and when do I get it back?

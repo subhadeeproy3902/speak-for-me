@@ -1,0 +1,29 @@
+# built, or only for one computer
+build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+*.apk
+__pycache__/
+
+# secrets never go online
+*.p12
+*.jks
+*.keystore
+key.properties
+.env*
+
+# notes, first drafts and test recordings that stay at home
+RESEARCH-AND-PLAN.md
+design/DESIGN-old-robot.md
+design/robot/
+design/screens/
+design/screens.html
+design/fonts/Anybody*
+android/phone-test/say/
+android/phone-test/*.trace
+android/phone-test/*.pcm
+android/phone-test/*.wav
+android/phone-test/talk-log.txt

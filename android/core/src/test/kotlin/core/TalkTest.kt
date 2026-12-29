@@ -1,0 +1,238 @@
+package io.github.subhadeeproy3902.speakforme.core
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Plays whole conversations through the engine with a made-up clock, translator and loudspeaker. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TalkTest {
+    private val loudFrame = ShortArray(512) { if (it % 2 == 0) 4000 else -4000 }
+    private val stillFrame = ShortArray(512)
+
+    private inner class Stage(val scope: TestScope, var rules: Talk.Rules = Talk.Rules(), val done: Boolean = true, val lag: Long = 700, val sure: Boolean = true) {
+        val said = ArrayList<Pair<Long, Long>>()        // which sentence was spoken, and when
+        val fed = HashMap<Long, Int>()
+        var speaking: Long? = null
+        var who = Who.Them
+        var fails = false
+        lateinit var talk: Talk
+        val whispered = ArrayList<Long>(); var buds = false; val finished = ArrayList<Long>()
+        /** Google sends no voice. */ var dumb = false; val asked = ArrayList<Pair<String, Lang>>()
+        val mouth = object : Mouth {
+            override val ear get() = buds
+            override fun whisper(pcm: ShortArray, rate: Int) { whispered += scope.currentTime }
+            private val next = ArrayDeque<Long>()             // one voice after the other, like the real loudspeaker
+            private fun start(turn: Long) { speaking = turn; said += turn to scope.currentTime; talk.voiceStarted(turn); scope.backgroundScope.launch { delay(1500); if (speaking == turn) { speaking = null; talk.voiceEnded(turn); next.removeFirstOrNull()?.let(::start) } } }
+            override fun say(turn: Long, pcm: ShortArray, rate: Int) { if (speaking == null) start(turn) else if (speaking != turn && turn !in next) next += turn }
+            override fun finish(turn: Long) { finished += turn }
+            override fun stop() { val w = next.toList(); next.clear(); speaking?.let { speaking = null; talk.voiceEnded(it) }; w.forEach { talk.voiceEnded(it) } }
+        }
+        inner class Fake(override val alone: Boolean = false) : Interpreter {
+            val dropped = HashSet<Long>()
+            override fun begin(turn: Long, only: Who?) {
+                val me = only ?: who; fed[turn] = 0
+                scope.backgroundScope.launch {
+                    if (fails && !alone) { delay(300); talk.on(Interpreter.Out.Failed(turn, Trouble.NoInternet)); return@launch }
+                    delay(lag)
+                    if (turn in dropped) return@launch
+                    talk.on(Interpreter.Out.Heard(turn, me, if (me == Who.Me) "Where is the bus" else "എവിടെ പോകുന്നു", if (me == Who.Me) Lang.En else Lang.Ml))
+                    talk.on(Interpreter.Out.Turned(turn, me))
+                    talk.on(Interpreter.Out.Said(turn, me, if (me == Who.Me) "ബസ് എവിടെ" else "Where are you going", sure))
+                    if (!dumb) talk.on(Interpreter.Out.Voice(turn, me, ShortArray(2400), 24000))
+                }
+            }
+            override fun audio(turn: Long, pcm: ShortArray) { fed[turn] = fed.getValue(turn) + pcm.size }
+            override fun end(turn: Long) { scope.backgroundScope.launch { delay(maxOf(lag, 400)); talk.on(Interpreter.Out.Done(turn)) } }
+            override fun drop(turn: Long) { dropped += turn }
+            override fun close() {}
+        }
+        val live = Fake(); val phone = Fake(alone = true)
+        init { talk = Talk(scope.backgroundScope, { scope.currentTime }, mouth, { delay(40); done }, { rules }, { live }, { if (it === live) phone else null }, { "Where is the bus?" }, { t, l -> asked += t to l; Sound(ShortArray(2400), 24000) }) ; talk.start(); talk.watch() }
+        suspend fun speech(ms: Int) = play(ms, loudFrame, .95f)
+        suspend fun silence(ms: Int) = play(ms, stillFrame, .02f)
+        private suspend fun play(ms: Int, f: ShortArray, p: Float) = repeat(ms / 32) { talk.frame(f, p); delay(32) }
+        val lines get() = talk.state.value.lines
+    }
+
+    /** A market: the detector hears speech all the time, and it is right. The app used to wait for a silence that never came. */
+    @Test fun inACrowdItStillNoticesTheEndOfASentence() {
+        val d = java.util.Random(5); fun noise(db: Double) = ShortArray(512) { (d.nextGaussian() * Math.pow(10.0, db / 20)).toInt().coerceIn(-32768, 32767).toShort() }
+        val f = Front(); var begins = 0; repeat(400) { if (f.of(noise(52 + d.nextGaussian() * 1.5), .9f, false)) begins++ }; assertTrue("the crowd itself counted $begins times", begins < 12)
+        f.begin(); var heard = 0; repeat(120) { i -> if (f.of(noise(if (i % 25 < 3) 53.0 else 67 + d.nextGaussian() * 3), .95f, true)) heard++ }; assertTrue("$heard of 105", heard > 95)
+        var still = 0; repeat(40) { if (f.of(noise(52 + d.nextGaussian() * 1.5), .9f, true)) still++ }; assertTrue("the crowd was taken for the speaker $still times", still <= 3)
+    }
+    @Test fun inAQuietRoomASoftVoiceCountsToo() {
+        val f = Front(); val d = java.util.Random(6); fun noise(db: Double) = ShortArray(512) { (d.nextGaussian() * Math.pow(10.0, db / 20)).toInt().toShort() }
+        repeat(100) { f.of(noise(18.0), .02f, false) }; var ok = 0; repeat(60) { if (f.of(noise(38 + d.nextGaussian() * 4), .9f, true)) ok++ }; assertTrue("$ok of 60", ok >= 57)
+    }
+
+    /** Seen on 29 December 2026: Google sent the words and no voice at all. Then the phone says them itself. */
+    @Test fun wordsWithoutAVoiceAreSaidByThePhone() = runTest {
+        val s = Stage(this); s.who = Who.Me; s.dumb = true; s.silence(500); s.speech(1500); s.silence(3000); assertEquals(1, s.said.size); assertEquals(listOf("ബസ് എവിടെ" to Lang.Ml), s.asked); assertEquals(Voice.Said, s.talk.state.value.lines.single().voice)
+    }
+    /** Google had more to say after all, in many pieces. "That was all" may only be said once more, not after every piece: each time the loudspeaker was switched off and on. */
+    @Test fun morePiecesAreOneVoice() = runTest {
+        val s = Stage(this); s.who = Who.Me; s.silence(500); s.speech(1500); s.silence(2500); val id = s.said.single().first; val before = s.finished.count { it == id }
+        repeat(6) { s.talk.on(Interpreter.Out.Voice(id, Who.Me, ShortArray(6000), 24000)); s.silence(256) }; assertEquals(before, s.finished.count { it == id })
+        s.talk.on(Interpreter.Out.Done(id)); s.silence(64); assertEquals(before + 1, s.finished.count { it == id })
+    }
+    @Test fun theirWordsAppearAndThePhoneStaysSilent() = runTest {
+        val s = Stage(this); s.silence(500); s.speech(2000); s.silence(2000)
+        val l = s.lines.single()
+        assertEquals(Who.Them, l.who); assertEquals("Where are you going", l.said); assertEquals("എവിടെ പോകുന്നു", l.heard); assertFalse(l.live)
+        assertTrue(s.said.isEmpty())
+    }
+
+    /** Two people, one phone between them. Nobody presses anything. */
+    @Test fun thePhoneIsTheInterpreterBetweenTwoPeople() = runTest {
+        val s = Stage(this, rules = Talk.Rules(aloud = true)); s.silence(500)
+        for ((i, who) in listOf(Who.Them, Who.Me, Who.Them, Who.Me, Who.Them).withIndex()) {
+            s.who = who; s.speech(2200); val stopped = currentTime; s.silence(1000)
+            assertEquals(i + 1, s.said.size); val wait = s.said.last().second - stopped; println("$who: spoke $wait ms after the last word"); assertTrue("waited $wait", wait in 400..900)
+            val l = s.lines.last(); assertEquals(who, l.who); assertEquals(Voice.Speaking, l.voice); assertEquals(who == Who.Them, s.talk.state.value.tellsMe); assertEquals(Phase.Speaking, s.talk.state.value.phase)
+            s.silence(1900); assertEquals(Voice.Said, s.lines.last().voice); assertEquals(Phase.Listening, s.talk.state.value.phase)
+        }
+        assertEquals(5, s.lines.size); assertEquals(5, s.said.map { it.first }.toSet().size)
+    }
+
+    @Test fun itLetsThemFinishBeforeItTellsMe() = runTest {     // they go on after a short pause: nothing is said over their words, and nothing is left out
+        val s = Stage(this, rules = Talk.Rules(aloud = true), lag = 1800); s.silence(300); s.speech(1000); s.silence(640); s.speech(3000); assertTrue("${s.said}", s.said.isEmpty()); s.silence(1000); assertEquals(1, s.said.size)
+        s.silence(1700); assertEquals(listOf(1L, 2L), s.said.map { it.first }); assertEquals(listOf(1L, 2L), s.lines.map { it.id }); assertTrue(s.lines.all { it.who == Who.Them }); assertEquals(Phase.Speaking, s.talk.state.value.phase)
+        s.silence(1500); assertEquals(Phase.Listening, s.talk.state.value.phase); assertTrue(s.lines.all { it.voice == Voice.Said })
+    }
+
+    @Test fun withEarbudsOnlyIHearIt() = runTest {
+        val s = Stage(this, rules = Talk.Rules(aloud = true)); s.buds = true; s.silence(300); s.speech(2500); assertEquals(1, s.whispered.size); val at = s.whispered[0]; assertTrue("while they are still talking", currentTime - at > 1000)
+        s.silence(1500); assertTrue(s.said.isEmpty()); assertEquals(1, s.lines.size)
+        s.who = Who.Me; s.speech(1500); s.silence(900); assertEquals(1, s.said.size); assertEquals(1, s.whispered.size)      // mine still comes out loud
+        s.silence(1500); s.talk.again(s.lines[0].id); s.silence(64); assertEquals(2, s.whispered.size); assertEquals(1, s.said.size)
+    }
+
+    @Test fun afterPauseItTellsMeNothing() = runTest {
+        val s = Stage(this, rules = Talk.Rules(aloud = true)); s.silence(300); s.speech(1500); s.talk.pause(); s.silence(1500); assertTrue(s.said.isEmpty()); assertEquals("Where are you going", s.lines.single().said)
+    }
+
+    @Test fun iCanHearTheirsAgain() = runTest {
+        val s = Stage(this); s.silence(300); s.speech(1500); s.silence(1500); assertTrue(s.said.isEmpty()); s.talk.again(s.lines.single().id); s.silence(100); assertEquals(1, s.said.size); assertTrue(s.talk.state.value.tellsMe)
+    }
+
+    @Test fun thePhoneAnswersWithinASecondOfMyLastWord() = runTest {
+        val s = Stage(this); s.who = Who.Me; s.silence(500); s.speech(2500); val stopped = currentTime; s.silence(1200)
+        val wait = s.said.single().second - stopped
+        println("spoke $wait ms after the last word")
+        assertTrue("waited $wait", wait in 400..650)
+        assertEquals(Voice.Speaking, s.lines.single().voice)
+        s.silence(2000)
+        val l = s.lines.single(); assertEquals(Voice.Said, l.voice); assertEquals("Where is the bus?", l.means); assertTrue(l.waited!! in 400..700)
+    }
+
+    @Test fun aThinkingPauseIsNotTheEnd() = runTest {
+        val s = Stage(this, done = false); s.who = Who.Me; s.silence(300); s.speech(1500); s.silence(600); s.speech(1500); val stopped = currentTime; s.silence(2500)
+        assertEquals(1, s.said.size); assertEquals(1, s.lines.size)
+        assertTrue("${s.said.single().second - stopped}", s.said.single().second - stopped in 850..1000)      // even then within a second
+    }
+
+    @Test fun lettingGoOfTheButtonIsFasterStill() = runTest {
+        val s = Stage(this); s.silence(300); s.talk.hold(true); s.speech(1500); val stopped = currentTime; s.talk.hold(false); s.silence(1000)
+        val wait = s.said.single().second - stopped; println("button: $wait ms"); assertTrue("waited $wait", wait in Talk.LAST..Talk.LAST + 64)
+        assertEquals(Who.Me, s.lines.single().who)
+    }
+
+    @Test fun thePhoneNeverTranslatesItself() = runTest {
+        val s = Stage(this); s.who = Who.Me; s.silence(300); s.speech(2000); s.silence(600)
+        val before = s.fed.keys.toSet(); s.speech(1200)          // this is the loudspeaker, heard by the microphone
+        assertEquals(before, s.fed.keys.toSet())
+        s.silence(900); s.who = Who.Them; s.speech(1500); s.silence(1500)
+        assertEquals(listOf(Who.Me, Who.Them), s.lines.map { it.who })
+    }
+
+    @Test fun aSlowTranslationWaitsForAGapInTheTalk() = runTest {
+        val s = Stage(this, lag = 3000); s.who = Who.Me; s.silence(300); s.speech(800); s.silence(700); s.who = Who.Them; s.speech(2800); assertTrue(s.said.isEmpty())
+        s.silence(700); assertEquals(1, s.said.size)
+    }
+
+    @Test fun whenTheInternetFailsThePhoneTakesOver() = runTest {
+        val s = Stage(this); s.fails = true; s.who = Who.Me; s.silence(300); s.speech(2000); s.silence(2000)
+        assertEquals(1, s.said.size); assertEquals("ബസ് എവിടെ", s.lines.single().said)
+    }
+
+    @Test fun anUnsureTranslationIsShownNotSpoken() = runTest {
+        val s = Stage(this, sure = false); s.who = Who.Me; s.silence(300); s.speech(2000); s.silence(1500)
+        assertTrue(s.said.isEmpty()); assertEquals(Voice.Unsure, s.lines.single().voice)
+        s.talk.again(s.lines.single().id); s.silence(100); assertEquals(1, s.said.size)
+    }
+
+    @Test fun onlyWhenIHoldTheButton() = runTest {
+        val s = Stage(this, rules = Talk.Rules(auto = false)); s.who = Who.Me; s.silence(300); s.speech(1500); s.silence(2000)
+        assertTrue(s.said.isEmpty()); assertEquals(Who.Them, s.lines.single().who)
+        s.talk.myTurn(); s.silence(200); assertTrue(s.talk.state.value.myTurn); s.speech(1200); s.silence(1500); assertEquals(1, s.said.size); assertFalse(s.talk.state.value.myTurn)
+    }
+
+    /** Swap: only one side is speaking, whatever the languages sound like. */
+    @Test fun iChooseWhoIsSpeaking() = runTest {
+        val s = Stage(this, rules = Talk.Rules(aloud = true)); s.who = Who.Them; s.talk.side(Who.Me); s.silence(300); assertEquals(Who.Me, s.talk.state.value.only); s.speech(1500); s.silence(2600); assertEquals(Who.Me, s.lines.single().who); assertEquals("ബസ് എവിടെ", s.lines.single().said); assertEquals(1, s.said.size)
+        s.who = Who.Me; s.talk.side(Who.Them); s.silence(200); s.speech(1500); s.silence(2600); assertEquals(Who.Them, s.lines.last().who); assertEquals(2, s.said.size)
+        s.talk.side(null); s.silence(200); assertNull(s.talk.state.value.only); s.speech(1500); s.silence(2600); assertEquals(Who.Me, s.lines.last().who); assertEquals(3, s.said.size)
+    }
+
+    /** I take a breath and go on: the phone does not start in between, and nothing I say is lost. */
+    @Test fun goingOnAfterABreath() = runTest {
+        val s = Stage(this, lag = 1700); s.who = Who.Me; s.silence(300); s.speech(1000); s.silence(576); s.speech(1500); assertTrue("${s.said}", s.said.isEmpty()); s.silence(1300); assertEquals(1, s.said.size); s.silence(1600); assertEquals(listOf(1L, 2L), s.said.map { it.first })
+    }
+
+    @Test fun sayAgainWorksWhileItSpeaks() = runTest {
+        val s = Stage(this); s.who = Who.Me; s.silence(300); s.speech(1500); s.silence(1200); assertEquals(1, s.said.size); s.talk.again(s.lines.single().id); s.silence(100); assertEquals(2, s.said.size); assertEquals(Phase.Speaking, s.talk.state.value.phase)
+        s.silence(1900); assertEquals(Phase.Listening, s.talk.state.value.phase); s.talk.again(s.lines.single().id); s.silence(300); s.talk.hush(); s.silence(300); assertEquals(3, s.said.size); assertEquals(Phase.Listening, s.talk.state.value.phase)
+    }
+
+    @Test fun aNoiseLeavesNothingBehind() = runTest {
+        val s = Stage(this); s.silence(300); s.speech(64); s.silence(1000); assertTrue(s.fed.isEmpty()); assertTrue(s.lines.isEmpty())
+    }
+
+    @Test fun pauseStopsEverything() = runTest {
+        val s = Stage(this); s.who = Who.Me; s.silence(300); s.speech(2000); s.silence(700); assertEquals(1, s.said.size)
+        s.talk.pause(); s.silence(300); assertNull(s.speaking); assertEquals(Phase.Off, s.talk.state.value.phase)
+        val n = s.fed.size; s.speech(1000); s.silence(1000); assertEquals(n, s.fed.size)
+    }
+
+    @Test fun pausingFinishesTheSentenceFirst() = runTest {
+        val s = Stage(this); s.who = Who.Them; s.silence(300); s.speech(1500); s.talk.pause(); s.silence(1500)
+        val l = s.lines.single(); assertEquals("Where are you going", l.said); assertFalse(l.live); assertEquals(Phase.Off, s.talk.state.value.phase)
+        s.who = Who.Me; s.talk.start(); s.silence(300); s.speech(1500); s.talk.pause(); s.silence(1000); assertEquals(1, s.said.size)      // tapping "done" after speaking
+        s.silence(1500); assertEquals(Phase.Off, s.talk.state.value.phase)
+    }
+
+    @Test fun duringAPhoneCallItStaysSilent() = runTest {
+        val s = Stage(this); s.who = Who.Me; s.silence(300); s.speech(1500); s.talk.pause(silent = true); s.silence(2000); assertTrue(s.said.isEmpty()); assertEquals("ബസ് എവിടെ", s.lines.single().said)
+        s.talk.again(s.lines.single().id); s.silence(100); assertEquals(1, s.said.size)
+    }
+
+    @Test fun aVoiceThatGotLostDoesNotLeaveTheAppDeaf() = runTest {
+        val s = Stage(this); s.silence(300); s.talk.outside(-1); s.silence(300); assertEquals(Phase.Speaking, s.talk.state.value.phase)
+        s.silence(6000); assertEquals(Phase.Listening, s.talk.state.value.phase); s.speech(1500); s.silence(1500); assertEquals(1, s.lines.size)
+    }
+
+    @Test fun onlyTheEndOfTheVoiceThatSoundsOpensTheEars() = runTest {
+        val s = Stage(this); s.silence(300); s.talk.outside(-1); s.silence(64); s.talk.outside(-2); s.silence(64); s.talk.voiceEnded(-1); s.silence(64); assertEquals(Phase.Speaking, s.talk.state.value.phase)
+        s.talk.voiceEnded(-2); s.silence(64); assertEquals(Phase.Listening, s.talk.state.value.phase)
+    }
+
+    @Test fun aTappedAnswerIsPartOfTheConversation() = runTest {
+        val s = Stage(this); s.silence(300); s.speech(1500); s.silence(1500); s.talk.tell("Yes", "അതെ", Lang.En); s.silence(64)
+        assertEquals(listOf(Who.Them, Who.Me), s.lines.map { it.who }); assertEquals("അതെ", s.lines.last().said); s.who = Who.Them; s.speech(1500); s.silence(1500); assertEquals(3, s.lines.map { it.id }.toSet().size)
+    }
+
+    @Test fun longSpeechesAreCutAtABreath() = runTest {
+        val s = Stage(this, done = false); s.silence(300); repeat(4) { s.speech(9000); s.silence(200) }; s.silence(1500)
+        assertTrue("${s.fed}", s.fed.size >= 2)
+    }
+}

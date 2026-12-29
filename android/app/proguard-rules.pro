@@ -1,0 +1,3 @@
+-keep class ai.onnxruntime.** { *; }
+-keep class io.github.subhadeeproy3902.speakforme.core.Native { *; }
+-dontwarn org.bouncycastle.**, org.conscrypt.**, org.openjsse.**

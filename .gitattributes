@@ -1,0 +1,16 @@
+* text=auto eol=lf
+*.png binary
+*.ttf binary
+*.wav binary
+*.raw binary
+*.ref binary
+*.onnx binary
+*.bin binary
+*.spm binary
+*.so binary
+*.jar binary
+
+# data the app reads: every byte counts
+android/app/src/main/assets/** -text
+android/app/src/probe/assets/** -text
+android/core/src/test/resources/** -text
