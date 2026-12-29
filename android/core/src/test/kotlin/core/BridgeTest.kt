@@ -89,7 +89,11 @@ class BridgeTest {
         assertEquals(-99f, b.rate("a".repeat(400), Lang.En, "हाँ", Lang.Hi)); assertEquals(-99f, b.rate("a", Lang.En, "", Lang.Hi)); assertEquals(-0.5f, b.rate("a", Lang.En, "हाँ", Lang.Hi)); assertTrue(b.fits("a", Lang.En, Lang.Hi)); assertTrue(!b.fits("a".repeat(200), Lang.En, Lang.Hi))
     }
 
-    /** The real thing, with the real files: made on this computer out of the downloaded ones, by the same code as on the phone. */
+    /** One finished translator, made on this computer out of the downloaded files (`models-new`, or SPEAK_MODELS) by the same code as on the phone. Takes some seconds the first time. */
+    private fun made(m: String): String { val bin = File(System.getenv("KT_LAB"), "bin/$m.bin"); if (!bin.exists()) assertEquals("", Native.build(File("../app/src/main/assets/bridge/$m.txt").readBytes(), File(models, m).path.toByteArray(), bin.path.toByteArray()).decodeToString()); return bin.path }
+    private val models = File(System.getenv("SPEAK_MODELS") ?: "../../models-new")
+    private fun needs() { val lab = System.getenv("KT_LAB"); assumeTrue(lab != null && File("$lab/bin/libtiny.so").exists() && File(models, "indic-indic").exists()); System.load("$lab/bin/libtiny.so") }
+    /** The real thing, with the real files. */
     @Test fun translatesForReal() {
         val lab = System.getenv("KT_LAB"); val home = File(System.getenv("SPEAK_MODELS") ?: "../../models-new"); assumeTrue(lab != null && File("$lab/bin/libtiny.so").exists() && File(home, "indic-indic").exists()); System.load("$lab/bin/libtiny.so")
         fun model(m: String): Bridge {
@@ -112,11 +116,11 @@ class BridgeTest {
         )) assertEquals(t, want, Numbers.of(t, l).joinToString(" "))
         assertEquals("Pick me up at 5:30 please", Numbers.digits("Pick me up at five thirty please", Lang.En)); assertEquals("5:30টায় আসব", Numbers.digits("সাড়ে পাঁচটায় আসব", Lang.Bn)); assertEquals("350 টাকা", Numbers.digits("সাড়ে তিনশো টাকা", Lang.Bn)); assertEquals("one or two", Numbers.digits("one or two", Lang.En)); assertEquals("25 percent", Numbers.digits("twenty five percent", Lang.En))
     }
-    /** Everyday sentences through the real translators: from, to, what is said, and what must be in the answer. Needs KT_LAB with the finished models. */
+    /** Everyday sentences through the real translators: from, to, what is said, and what must be in the answer. Needs KT_LAB with the engine for this computer (native/build.sh). */
     @Test fun everydayTalk() {
-        val lab = System.getenv("KT_LAB"); assumeTrue(File("$lab/eng/b/en-indic.bin").exists()); System.load("$lab/bin/libtiny.so"); val home = File(System.getenv("SPEAK_MODELS") ?: "../../models-new"); val open = HashMap<String, Bridge>()
+        needs(); val lab = System.getenv("KT_LAB"); val home = File(System.getenv("SPEAK_MODELS") ?: "../../models-new"); val open = HashMap<String, Bridge>()
         fun cutter(n: String, s: String) = Cutter(File(home, "$n/model.$s").readBytes(), File(home, "$n/dict.$s.json").readBytes())
-        fun bridge(f: Lang, t: Lang): Bridge { val n = if (t == Lang.En) "indic-en" else if (f == Lang.En) "en-indic" else "indic-indic"; return open.getOrPut(n) { Bridge(cutter(n, "SRC"), cutter(n, "TGT"), NativeMover.open("$lab/eng/b/$n.bin")!!) } }
+        fun bridge(f: Lang, t: Lang): Bridge { val n = if (t == Lang.En) "indic-en" else if (f == Lang.En) "en-indic" else "indic-indic"; return open.getOrPut(n) { Bridge(cutter(n, "SRC"), cutter(n, "TGT"), NativeMover.open(made(n))!!) } }
         val w = Words(::bridge) { _, _ -> null }; val out = StringBuilder(); var wrong = 0; val all = (File("$lab/say.tsv").takeIf { it.exists() }?.readText() ?: javaClass.getResource("/everyday.tsv")!!.readText()).trim().lines().map { it.split('\t') }
         for (x in all) { val o = w.translate(x[2], Lang.of(x[0])!!, Lang.of(x[1])!!)!!; val must = x.getOrElse(3) { "" }; val ok = must.isEmpty() || Regex(must).containsMatchIn(nfc(o.text)) || Regex(nfc(must)).containsMatchIn(nfc(o.text)); if (!ok) wrong++; out.append("${if (ok) " " else "X"}${if (o.sure) " " else "?"} ${x[0]}-${x[1]} ${x[2]}  =>  ${o.text}\n") }
         File("$lab/say.out").writeText(out.toString() + "$wrong of ${all.size} wrong\n"); assertTrue("$wrong of ${all.size} wrong, see say.out", wrong * 50 <= all.size)
@@ -124,9 +128,9 @@ class BridgeTest {
 
     /** Hundreds of sentences, sensible ones and rubbish, from two threads at once, as it happens in a long conversation. Needs KT_LAB. */
     @Test fun neverTires() {
-        val lab = System.getenv("KT_LAB"); assumeTrue(File("$lab/eng/b/en-indic.bin").exists()); System.load("$lab/bin/libtiny.so"); val home = File(System.getenv("SPEAK_MODELS") ?: "../../models-new")
+        needs(); val lab = System.getenv("KT_LAB"); val home = File(System.getenv("SPEAK_MODELS") ?: "../../models-new")
         fun cutter(s: String) = Cutter(File(home, "indic-indic/model.$s").readBytes(), File(home, "indic-indic/dict.$s.json").readBytes())
-        val b = Bridge(cutter("SRC"), cutter("TGT"), NativeMover.open("$lab/eng/b/indic-indic.bin")!!); val w = Words({ _, _ -> b }) { _, _ -> null }
+        val b = Bridge(cutter("SRC"), cutter("TGT"), NativeMover.open(made("indic-indic"))!!); val w = Words({ _, _ -> b }) { _, _ -> null }
         val lines = javaClass.getResource("/everyday.tsv")!!.readText().trim().lines().map { it.split('\t') }.filter { it[0] != "en" && it[1] != "en" }.map { Triple(it[2], Lang.of(it[0])!!, Lang.of(it[1])!!) }
         val odd = listOf("", " ", ".", "???", "😀😀", "\u200d\u200c", "া", "്", "a", "1", "9".repeat(60), "আ".repeat(400), "কি ".repeat(150), "ഗഗഗഗഗഗഗഗ", "<script>", "\n\n", "বাস কখন আসবে? ".repeat(12), "¿¡§±", "ക്ഷ്ര".repeat(80), "null", "%s%n", "\uD83D")
         fun memory() = File("/proc/self/status").readLines().first { it.startsWith("RssAnon") }.filter { it.isDigit() }.toLong() / 1024

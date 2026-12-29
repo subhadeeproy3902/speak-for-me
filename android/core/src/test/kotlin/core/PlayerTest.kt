@@ -136,6 +136,17 @@ class PlayerTest {
         assertEquals(24000, out.size); val top = out.maxOf { kotlin.math.abs(it.toInt()) }; assertTrue("$top", top in 22_000..23_100); assertTrue("${out.subList(400, 1700).max()}", out.subList(400, 1700).max() in 11_000..12_100); assertEquals(0, out.last().toInt()); assertEquals(0, out.first().toInt())
         var jump = 0; for (i in 1 until out.size) jump = max(jump, kotlin.math.abs(out[i] - out[i - 1])); assertTrue("jump of $jump", jump < 3_600)                                   // the tone itself moves 3450 a sample
     }
+    /** Woken up in time, the loudspeaker says the first word at once, it is opened once, and it does not stay open when no voice comes. */
+    @Test fun awakeBeforeTheVoiceComes() {
+        class T : Track { val f = Fake(24_000); @Volatile var closed = 0; override val wait get() = 260L; override val ahead get() = f.ahead; override fun heard() = f.heard(); override fun write(pcm: ShortArray, from: Int, n: Int) = f.write(pcm, from, n); override fun close() { closed++; f.close() } }
+        val all = java.util.concurrent.CopyOnWriteArrayList<T>(); val at = java.util.concurrent.ConcurrentHashMap<Long, Long>(); val over = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        val p = Player("awake", { T().also { t -> all += t } }, { at[it] = System.nanoTime() }, { over += it }, louder = 1.8f)
+        fun late(v: Long): Long { val t = System.nanoTime(); p.say(v, sound(300), 24_000, whole = true); p.finish(v); wait(3_000) { v in over }; return (at.getValue(v) - t) / 1_000_000 }
+        val cold = late(1); p.expect(24_000); Thread.sleep(400); val warm = late(2); println("first word after $cold ms, awake after $warm ms"); assertTrue("$cold", cold >= 255); assertTrue("$warm", warm < 80); assertEquals("one loudspeaker for each voice", 2, all.size); wait(1_000) { all.all { it.closed == 1 } }
+        p.expect(24_000); p.expect(24_000); wait(5_000) { all.size == 3 && all[2].closed == 1 }; assertEquals(3, all.size)                      // nobody spoke after all
+        p.expect(24_000); Thread.sleep(100); p.stop(); wait(1_000) { all.size == 4 && all[3].closed == 1 }                                      // stopped
+        p.expect(24_000); Thread.sleep(100); p.finish(9); wait(1_000) { all.size == 5 && all[4].closed == 1 }; assertTrue("${late(10)}", at.containsKey(10L)); assertTrue(all.all { it.closed == 1 })      // a voice without a sound
+    }
     /** Only what a small loudspeaker cannot play is taken out, and where two pieces meet nothing jumps. */
     @Test fun theDeepestSoundsStayAway() {
         fun level(hz: Int): Double { val l = Lighter(24_000); val a = ShortArray(24_000) { (10_000 * kotlin.math.sin(2 * Math.PI * hz * it / 24_000)).toInt().toShort() }; val out = a.toList().chunked(777).flatMap { c -> c.toShortArray().also(l::of).toList() }.drop(6_000); var j = 0; for (i in 1 until out.size) j = max(j, kotlin.math.abs(out[i] - out[i - 1])); assertTrue("$hz Hz jumps $j", j <= 10_000 * 2 * Math.PI * hz / 24_000 + 3); return 20 * kotlin.math.log10(out.maxOf { kotlin.math.abs(it.toInt()) } / 10_000.0) }

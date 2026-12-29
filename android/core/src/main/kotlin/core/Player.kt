@@ -38,7 +38,7 @@ class Player(
     /** Milliseconds of nothing new after which a voice counts as finished, even if nobody said so. */ private val gap: Long = 1_500,
     /** The most a quiet voice is turned up. */ private val louder: Float = 1f,
 ) {
-    private class Piece(val voice: Long, /** null: that was all. */ val pcm: ShortArray?, val rate: Int, val age: Int, /** When it arrived. */ val at: Long = System.nanoTime() / 1_000_000, /** Not from Google: nothing to repair. */ val whole: Boolean = false)
+    private class Piece(val voice: Long, /** null: that was all. */ val pcm: ShortArray?, val rate: Int, val age: Int, /** When it arrived. */ val at: Long = System.nanoTime() / 1_000_000, /** Not from Google: nothing to repair. */ val whole: Boolean = false, /** No voice yet, but there will be one. */ val soon: Boolean = false)
     private val pieces = LinkedBlockingDeque<Piece>()
     /** Goes up with every stop. Older pieces are not played any more. */
     @Volatile private var age = 0
@@ -46,6 +46,20 @@ class Player(
     /** `whole`: made on this phone in one piece. The repair of Google's stuck bits must keep its hands off it: it could take a long, even vowel for one. */
     fun say(voice: Long, pcm: ShortArray, rate: Int, whole: Boolean = false) { if (pcm.isNotEmpty()) pieces += Piece(voice, pcm, rate, age, whole = whole) }
     fun finish(voice: Long) { pieces += Piece(voice, null, 0, age) }
+    /** A voice will come soon. The loudspeaker needs a quarter of a second to wake up, and it does that now, with silence. */
+    fun expect(rate: Int) { pieces += Piece(-1, null, rate, age, soon = true) }
+    /** A loudspeaker that is awake already, for the next voice. Only the player's own thread touches it. */
+    private class Awake(val track: Track, val rate: Int, val at: Long) { var written = 0L }
+    private var ready: Awake? = null
+    private fun sleep() { ready?.let { r -> ready = null; runCatching { r.track.close() } } }
+    private fun wakeUp(p: Piece) {
+        if (p.age != age || pieces.isNotEmpty()) return                        // the voice is here already, it opens the loudspeaker itself
+        val r = ready ?: Awake(open(p.rate) ?: return, p.rate, clock()).let { Awake(it.track, it.rate, clock() + it.track.wait) }.also { ready = it; opened++ }; val t = r.track; val until = clock() + 2_500; val quiet = ShortArray(p.rate / 50)
+        while (pieces.isEmpty() && age == p.age && clock() < until) {
+            if ((r.written - t.heard()).coerceIn(0, minOf(r.written, t.ahead.toLong())) < p.rate * 60 / 1000) { val n = t.write(quiet, 0, quiet.size); if (n <= 0) break; r.written += n } else Thread.sleep(5)
+        }
+        if (pieces.isEmpty() || age != p.age) sleep()
+    }
     @Synchronized fun stop() { age++ }
     /** Milliseconds of voice to have in hand before it begins. A voice that ran dry doubles it, also for the next ones: on a bad network it is better to begin later than to break off. */
     @Volatile private var need = cushion
@@ -55,7 +69,7 @@ class Player(
     private var broken: Piece? = null
     private fun thrown(p: Piece): Boolean { val b = broken ?: return false; if (b.voice != p.voice || b.age != p.age) return false; if (p.pcm == null) broken = null; return true }
 
-    init { Thread({ var over = 0L; while (true) { val p = pieces.takeFirst(); if (thrown(p)) continue; if (p.age == age && p.pcm != null) { pieces.putFirst(p); play(p.voice, p.age); over = p.voice } else if (p.pcm != null && p.voice != over) { over = p.voice; ended(p.voice) } } }, name).apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() } }
+    init { Thread({ var over = 0L; while (true) { val p = pieces.takeFirst(); if (p.soon) { runCatching { wakeUp(p) }.onFailure { sleep() }; continue }; if (p.pcm == null && pieces.isEmpty()) sleep(); if (thrown(p)) continue; if (p.age == age && p.pcm != null) { pieces.putFirst(p); play(p.voice, p.age); sleep(); over = p.voice } else if (p.pcm != null && p.voice != over) { over = p.voice; ended(p.voice) } } }, name).apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() } }
 
     private fun play(voice: Long, mine: Int) {
         var track: Track? = null; var rate = 0; var written = 0L; var begun = false
@@ -76,7 +90,7 @@ class Player(
                 var turn = false; var others = false                                                // turn: goes on at another rate. others: somebody else is waiting to be heard
                 val i = pieces.iterator()
                 while (i.hasNext()) {
-                    val p = i.next(); if (p.voice != voice || p.age != mine) { if (p.age == mine && p.pcm != null) others = true; continue }
+                    val p = i.next(); if (p.soon) { i.remove(); continue }; if (p.voice != voice || p.age != mine) { if (p.age == mine && p.pcm != null) others = true; continue }
                     if (p.pcm != null && p.rate != rate) { if (track != null || hand.size > 0) { turn = true; break }; rate = p.rate; hand.at(rate); mend = Mender(rate) }
                     i.remove(); came = clock(); news = came; all = p.pcm == null; p.pcm?.let {
                         // How much later than it was needed did it come? A pause that Google makes between two phrases begins softly and does not count.
@@ -94,7 +108,8 @@ class Player(
                 }
                 if (!flowing) {
                     if (hand.size > 0 && t == null) {
-                        val new = open(rate) ?: run { broken = Piece(voice, null, 0, mine); return }; track = new; written = 0; opened++; awake = clock() + new.wait
+                        val r = ready; if (r != null && r.rate == rate) { ready = null; track = r.track; written = r.written; awake = r.at; continue }
+                        sleep(); val new = open(rate) ?: run { broken = Piece(voice, null, 0, mine); return }; track = new; written = 0; opened++; awake = clock() + new.wait
                         if (!warm(new)) { broken = Piece(voice, null, 0, mine); return }; continue
                     }
                     if (t != null && !warm(t)) { broken = Piece(voice, null, 0, mine); return }

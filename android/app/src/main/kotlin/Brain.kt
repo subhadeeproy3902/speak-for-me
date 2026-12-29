@@ -58,6 +58,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -122,10 +124,13 @@ class Brain(val app: Application) : Does {
                 ear(); val b = prefs.both; bridges.of(b.theirs, b.mine); bridges.of(b.mine, b.theirs)
                 // The very first sentence takes several times as long as the others, so that is not the user's.
                 if (fresh) ear().hear(ShortArray(16_000), setOf(b.mine, b.theirs))
-                for ((f, t) in listOf(b.theirs to b.mine, b.mine to b.theirs)) if (warmed.add(f.code + t.code)) { bridges.of(f, t)?.translate(warm.getValue(f), f, t, 4); if (t == b.theirs || prefs.aloud) voice.speak(warm.getValue(t), t) }
+                for ((f, t) in listOf(b.theirs to b.mine, b.mine to b.theirs)) if (warmed.add(f.code + t.code)) { bridges.of(f, t)?.translate(warm.getValue(f), f, t, 4) }
+                voices()
             } catch (e: Exception) { Log.w("SpeakForMe", "loading", e); asks.tryEmit(Ask.Tell("The translator could not start. Close some other apps and try again.")) }
             _ui.update { it.copy(phone = it.phone.copy(waking = false)) }
         } }
+    /** The voices that may be needed in a moment. */
+    private suspend fun voices() { val b = prefs.both; for (l in listOf(b.theirs, b.mine)) if (l == b.theirs || prefs.aloud) voice.wake(l) }
     /** Nobody uses it: after three minutes the memory is given back. */
     private var resting: Job? = null
     private fun restLater() { resting?.cancel(); resting = scope.launch { delay(180_000); if (!visible && !mic.on) rest() } }
@@ -174,6 +179,7 @@ class Brain(val app: Application) : Does {
         audio.registerAudioDeviceCallback(object : AudioDeviceCallback() { override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>) = refresh(); override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>) = refresh() }, android.os.Handler(app.mainLooper))
         if (Lang.Ml in prefs.both) scope.launch(work) { runCatching { engine(Lang.Ml, Lang.En); engine(Lang.En, Lang.Ml) } }
         scope.launch { delay(300); voice.has(prefs.theirs); voice.has(prefs.read); refresh() }
+        scope.launch(work) { talk.state.map { it.phase }.distinctUntilChanged().collect { if (it == Phase.Hearing) voices() } }      // somebody is talking: soon a voice is needed
         refresh()
     }
 

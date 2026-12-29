@@ -99,12 +99,17 @@ internal object Care {
     private val hiDo = mapOf("रखेंगे" to "रख", "देंगे" to "दे", "करेंगे" to "कर", "देखेंगे" to "देख", "बताएंगे" to "बता", "बताएँगे" to "बता", "खोलेंगे" to "खोल")
     private val how = Regex("সময়|সময়|দিন|ঘণ্টা|ঘন্টা|মিনিট|मिनट|समय|टाइम|time|दिन|घंटे|घंटा|লোক|लोग(?!े)|জন", RegexOption.IGNORE_CASE)
 
+    /** "Shall we ...?" is said with "if": "if we went?" The translator needs "can we ...?" */
+    private val shall = mapOf("പോയ" to "പോക", "കുടിച്ച" to "കുടിക്ക", "കഴിച്ച" to "കഴിക്ക", "ചെയ്ത" to "ചെയ്യ", "വന്ന" to "വര", "നോക്കിയ" to "നോക്ക", "വിളിച്ച" to "വിളിക്ക", "ഇരുന്ന" to "ഇരിക്ക", "കണ്ട" to "കാണ", "വാങ്ങിയ" to "വാങ്ങ", "എടുത്ത" to "എടുക്ക", "തുടങ്ങിയ" to "തുടങ്ങ", "നടന്ന" to "നടക്ക")
     /** The sentence as the translator understands it best, still without its last sign. */
     fun before(text: String, l: Lang): String {
         var t = ownLetters(text, l)
         when (l) {
             Lang.Ml -> {
                 t = Regex("മണി(?:ക്)? ?ക(?=ടയ്ക്ക|ടക്ക|ടച്ച)").replace(t, "മണിക്ക് അ")                                                               // "at ten" and "closes" are spoken as one word
+                t = t.replace("റെഡിയായിൽക്ക്", "റെഡിയായി നിൽക്ക്"); t = Regex("(?<= )(?:ആ|ഉം|ഹാ)(?=[.?!]?$)").replace(t, "").trimEnd()
+                Regex("(?<!$W)($W+)ാലോ(?=\\s*[?.!,]*$)").find(t)?.let { m -> shall[m.groupValues[1]]?.let { v -> t = (if (Regex("(?<!$W)(?:നമുക്ക്|ഞാൻ|ഞങ്ങൾ|നമ്മൾ)(?!$W)").containsMatchIn(t)) "" else "നമുക്ക് ") + t.substring(0, m.range.first) + v + "ാമോ?" } }   // "shall we go" became "are you going"
+                t = Regex("^(?:അതൊക്കെ|അതെല്ലാം|എല്ലാം|അത്) ഞാൻ നോക്കിക്കോളാം").replace(t, "എല്ലാം ഞാൻ കൈകാര്യം ചെയ്യും")                   // "I will take care of it" became "I will look at this much"
                 t = word("ഇപ്പൊ|ഇപ്പോ|ഇപ്പം").replace(t, "ഇപ്പോൾ"); t = word("എവിടാ").replace(t, "എവിടെയാണ്")
                 t = mlEnd.replace(t) { m -> val s = m.groupValues[1]; if (notIs.containsMatchIn(s) || s in notWords) m.value else s + "ാണ്" }            // "തിരക്കാ" is how people say "തിരക്കാണ്"
                 t = Regex("(ാ)(ടാ|ടീ|ടോ)(?=\\s*[,.?!]|\\s*$)").replace(t) { if (it.range.first > 0) "ാണ്" else it.value }                                          // "എവിടെയാടാ": where are you, man

@@ -53,6 +53,8 @@ interface Mouth {
     /** Nothing more is coming for this one. */
     fun finish(turn: Long)
     fun stop()
+    /** It will speak in a moment, as far as anybody can tell: time to wake the loudspeaker up. */
+    fun expect() {}
     /** You wear earbuds. */
     val ear: Boolean get() = false
     /** Their words in your language, into your earbuds only. */
@@ -96,6 +98,8 @@ class Talk(
         /** You stopped the phone in the middle of it. */ var hushed = false
         /** It was said with the button held down. */ var held = false
         /** Cut only because it was so long: the speaker may go on at once. */ var notBefore = 0L
+        /** Everything up to this pause has been understood. */ var fresh = false
+        /** The loudspeaker was already woken up for it. */ var woken = false
         /** Since when it has been waiting for somebody else to finish. */ var waits = 0L
         /** Counts up whenever more of it came in after all. */ var version = 0
         /** Said by the phone's own voice: how much of the text it has got, how many bits it is still working on, and the last of them. */ var told = 0; var making = 0; var made: Job? = null
@@ -205,7 +209,7 @@ class Talk(
             return
         }
         feed(t, pcm)
-        if (speech > .5f) { quiet = 0; verdict = null; t.loudest = now() } else if (speech < .35f || quiet > 0) quiet += 32
+        if (speech > .5f) { quiet = 0; verdict = null; t.loudest = now(); t.fresh = false; t.woken = false } else if (speech < .35f || quiet > 0) quiet += 32
         if (holding) { if (t.samples > 60 * Live.RATE_IN) end(t); return }
         if (t.held) return                         // the button was let go, and the last sound is coming in
         if (quiet == 224) {
@@ -219,9 +223,15 @@ class Talk(
         val long = t.samples / (Live.RATE_IN / 1000); val r = rules()
         // Once the phone speaks, they have to stop. So it gives them a moment more to go on, as a polite interpreter does.
         val polite = r.aloud && !mouth.ear && (t.who == Who.Them || (t.who == null && t.sounds == Who.Them))
-        val need = if (verdict == true) r.fast + (if (polite) 250 else 0) else r.slow + (if (polite) 500 else 0)
+        // Only for Malayalam: in the other three the listening model knows better, and a breath in a long sentence is not its end.
+        val whole = verdict != true && t.fresh && t.lang == Lang.Ml && t.heard.any { it.isNotBlank() && Clauses.complete(it, Lang.Ml) }
+        val need = if (verdict == true) r.fast + (if (polite) 250 else 0) else if (whole) r.fast + 150 + (if (polite) 250 else 0) else r.slow + (if (polite) 500 else 0)
+        if (quiet >= need - 288 && !t.woken && soon(t)) { t.woken = true; mouth.expect() }              // the loudspeaker needs a quarter of a second
         if (quiet >= need) end(t) else if ((long > 25_000 && quiet >= 96) || long > 40_000) { t.notBefore = now() + need; end(t) }
     }
+
+    /** The phone is about to speak, as far as anybody can tell. */
+    private fun soon(t: Turn) = on && !mute && !loud && floor == null && t.heard.any { it.isNotBlank() } && ((t.who ?: t.sounds) == Who.Me || rules().aloud && !mouth.ear)
 
     private fun begin(only: Who?) {
         front.begin()
@@ -239,6 +249,7 @@ class Talk(
         t.ended = t.loudest; if (quiet < 224) t.by?.pause(t.id); t.by?.end(t.id); turn = null; quiet = 0; hot = 0; before.clear()
         if (myTurnUntil > 0) myTurnUntil = 0
         val drowned = front.drowned; show { it.copy(phase = if (loud) Phase.Speaking else Phase.Listening, myTurn = holding, drowned = drowned) }
+        if (!t.woken && soon(t)) mouth.expect()
         pump(); release(t)
         if (t.by == null) forget(t)
         if (t.who == Who.Them && !(rules().aloud && !mouth.ear)) expect()             // nothing will be said aloud, so the next one may speak at once
@@ -254,7 +265,7 @@ class Talk(
         val t = turns[e.turn] ?: return
         when (e) {
             is Interpreter.Out.Turned -> { t.who = e.who; words(t); if (_state.value.trouble != null) show { it.copy(trouble = null) }; release(t); tell(t) }
-            is Interpreter.Out.Heard -> { t.heard[e.side.ordinal] = e.text; if (e.lang != null) t.lang = e.lang; words(t) }
+            is Interpreter.Out.Heard -> { t.heard[e.side.ordinal] = e.text; if (e.lang != null) t.lang = e.lang; if (turn === t && quiet >= 224) t.fresh = true; words(t) }
             is Interpreter.Out.Said -> { t.said[e.side.ordinal] = e.text; t.sure = e.sure; words(t); tell(t) }
             is Interpreter.Out.Voice -> if (own(t)) t.spare(e.side) += e else if (t.who == null || t.who == e.side) voiced(t, e)          // the other translator is not needed
             is Interpreter.Out.Failed -> retry(t, e.why)

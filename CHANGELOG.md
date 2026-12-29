@@ -15,4 +15,6 @@ The first public version.
 - Everyday talk is understood better: "brother" and "sir", half past five, polite requests, prices, English words in between, several sentences in one breath.
 - In a loud place it says so, and asks you to hold the phone closer. A doubtful translation is spoken and marked.
 - The phone's own voice says Google's words, made in one piece, so a frozen bit of Google's live voice is never heard. Google's voices can still be chosen.
+- The voice follows the normal volume keys, and it stays clean when it is loud.
+- Answers begin sooner: it listens while somebody is still talking, and the voice and the loudspeaker are awake when they are needed.
 - Google's voices start cleanly with their first word: no ticks or breathing before it, and no scratch where a late bit was mended.

@@ -25,10 +25,12 @@ class TalkTest {
         var who = Who.Them
         var fails = false
         lateinit var talk: Talk
+        /** What they say, and whether it is heard once more when they pause. */ var theirs = "എവിടെ പോകുന്നു"; var again = false; var mine = "Where is the bus"; val woken = ArrayList<Long>()
         val whispered = ArrayList<Long>(); var buds = false; val finished = ArrayList<Long>()
         /** Google sends no voice. */ var dumb = false; /** The phone has no voice. */ var voiceless = false; /** Milliseconds the phone needs to make a voice. */ var slow = 0L; val whole = ArrayList<Int>(); val google = ArrayList<Int>(); val asked = ArrayList<Pair<String, Lang>>()
         val mouth = object : Mouth {
             override val ear get() = buds
+            override fun expect() { woken += scope.currentTime }
             override fun whisper(pcm: ShortArray, rate: Int) { whispered += scope.currentTime }
             private val next = ArrayDeque<Long>()             // one voice after the other, like the real loudspeaker
             private fun start(turn: Long) { speaking = turn; said += turn to scope.currentTime; talk.voiceStarted(turn); scope.backgroundScope.launch { delay(1500); if (speaking == turn) { speaking = null; talk.voiceEnded(turn); next.removeFirstOrNull()?.let(::start) } } }
@@ -46,7 +48,7 @@ class TalkTest {
                     if (fails && !alone) { delay(300); talk.on(Interpreter.Out.Failed(turn, Trouble.NoInternet)); return@launch }
                     delay(lag)
                     if (turn in dropped) return@launch
-                    talk.on(Interpreter.Out.Heard(turn, me, if (me == Who.Me) "Where is the bus" else "എവിടെ പോകുന്നു", if (me == Who.Me) Lang.En else Lang.Ml))
+                    talk.on(Interpreter.Out.Heard(turn, me, if (me == Who.Me) "Where is the bus" else theirs, if (me == Who.Me) Lang.En else Lang.Ml))
                     talk.on(Interpreter.Out.Turned(turn, me))
                     talk.on(Interpreter.Out.Said(turn, me, if (me == Who.Me) "ബസ് എവിടെ" else "Where are you going", sure))
                     if (!dumb) talk.on(Interpreter.Out.Voice(turn, me, ShortArray(2400), 24000))
@@ -54,6 +56,7 @@ class TalkTest {
             }
             override fun audio(turn: Long, pcm: ShortArray) { fed[turn] = fed.getValue(turn) + pcm.size }
             override fun end(turn: Long) { scope.backgroundScope.launch { delay(maxOf(lag, 400)); talk.on(Interpreter.Out.Done(turn)) } }
+            override fun pause(turn: Long) { if (again) scope.backgroundScope.launch { delay(300); talk.on(if (who == Who.Me) Interpreter.Out.Heard(turn, Who.Me, mine, Lang.Bn) else Interpreter.Out.Heard(turn, Who.Them, theirs, Lang.Ml)) } }
             override fun drop(turn: Long) { dropped += turn }
             override fun close() {}
         }
@@ -140,6 +143,19 @@ class TalkTest {
             s.silence(1900); assertEquals(Voice.Said, s.lines.last().voice); assertEquals(Phase.Listening, s.talk.state.value.phase)
         }
         assertEquals(5, s.lines.size); assertEquals(5, s.said.map { it.first }.toSet().size)
+    }
+
+    /** The model that hears the end of a sentence does not know Malayalam. On the phone, 29 December 2026: translated before the last word was over, and said 1.7 s after it. */
+    @Test fun aFinishedVerbIsAnEnd() = runTest {
+        for ((text, from) in listOf("അഞ്ചരയ്ക്ക് റെഡിയായി നിൽക്ക് ആ" to 850, "നാളെ പറ്റില്ല" to 850, "ഞാൻ നാളെ രാവിലെ" to 1350)) {
+            val s = Stage(this, rules = Talk.Rules(aloud = true), done = false); s.theirs = text; s.again = true; s.silence(300); s.speech(2000); val stopped = currentTime; s.silence(2000)
+            val wait = s.said.single().second - stopped; println("$text: $wait ms"); assertTrue("$text: $wait", wait in from..from + 120)
+            assertEquals("the loudspeaker wakes up once", 1, s.woken.size); assertTrue("${s.said[0].second - s.woken[0]}", s.said[0].second - s.woken[0] in 230..330)
+        }
+        val s = Stage(this, rules = Talk.Rules(aloud = true), done = false); s.theirs = "നാളെ പറ്റില്ല"; s.again = true; s.silence(300); s.speech(1500); s.silence(700); s.speech(1500); assertTrue("they went on", s.said.isEmpty()); s.silence(1200); assertEquals(1, s.said.size); assertEquals(2, s.woken.size)
+        // Bengali: a finished verb and a breath of 0.7 s, but the listening model says that more is coming
+        val b = Stage(this, done = false); b.who = Who.Me; b.mine = "আমি মাছ খাই কিন্তু ডিম খাই না"; b.again = true; b.silence(300); b.speech(1500); b.silence(730); b.speech(1500); b.silence(2500); assertEquals("one sentence", 1, b.lines.size); assertEquals(1, b.said.size)
+        val quiet = Stage(this, rules = Talk.Rules(aloud = false)); quiet.silence(300); quiet.speech(1500); quiet.silence(2000); assertTrue("only to read: no loudspeaker", quiet.woken.isEmpty())
     }
 
     @Test fun itLetsThemFinishBeforeItTellsMe() = runTest {     // they go on after a short pause: nothing is said over their words, and nothing is left out

@@ -83,6 +83,10 @@ class Probe : BroadcastReceiver() {
         "engine" -> engine(c, a)
         "voices" -> { val v = PhoneVoice(c); for (l in Lang.entries) say("$l: ${v.all(l).joinToString { (x, hz) -> "${x.name} $hz Hz quality ${x.quality}" }.ifEmpty { "none" }}, takes ${pitch(v.speak(hello.getValue(l), l) ?: Sound(ShortArray(0), 16000))} Hz") }
         "make" -> make(c, a)
+        // How long the phone needs to make a voice, without a sound. "pace en,hi 3 20": these languages in turn, three times, then again after 20 s of rest
+        "pace" -> { val (ls, n, rest) = a.split(' '); val v = PhoneVoice(c); val words = mapOf("en" to "The shop opens at nine and closes at", "hi" to "दुकान नौ बजे खुलती है और बंद होती है", "bn" to "দোকান নয়টায় খোলে আর বন্ধ হয়", "ml" to "കട ഒമ്പത് മണിക്ക് തുറക്കും അടയ്ക്കും"); var k = 0
+            suspend fun round(what: String) { for (l in ls.split(',')) { val t = now(); val s = v.speak("${words[l]} ${++k}", io.github.subhadeeproy3902.speakforme.core.Lang.of(l)!!); say("$what $l: ${now() - t} ms for ${(s?.pcm?.size ?: 0) * 1000L / (s?.rate ?: 1)} ms of voice at ${s?.rate}") } }
+            repeat(n.toInt()) { round("round ${it + 1}") }; delay(rest.toLong() * 1000); round("after $rest s") }
         "talk" -> talk(b, a.substringBefore(' ').toIntOrNull() ?: 120, a.substringAfter(' ', "").ifBlank { null })
         "clean" -> say("deleted ${c.getExternalFilesDir(null)?.listFiles()?.count { (it.name.endsWith(".wav") || it.name.endsWith(".trace") || it.name.endsWith(".pcm")) && it.delete() }} recordings")
         "modes" -> modes(c)
@@ -139,7 +143,8 @@ class Probe : BroadcastReceiver() {
     }.also { say("lanes done") }
 
     private suspend fun feed(c: Context, b: Brain, names: String) {
-        withContext(Dispatchers.Main) { b.listen(false) }; delay(400)
+        // With its note, as when it listens. Without it Android puts the app on the slow cores as soon as another one is in front, and gives it a silent microphone.
+        withContext(Dispatchers.Main) { b.listen(true) }; delay(600); withContext(Dispatchers.Main) { b.listen(false) }; delay(400)
         val vad = SpeechDetector(c); val dice = java.util.Random(1); fun quiet() = ShortArray(512) { (dice.nextInt(17) - 8).toShort() }
         var slow = 0L; var sum = 0L; var count = 0; var next = now()
         suspend fun put(f: ShortArray): Float { val t = System.nanoTime(); val p = vad.of(f); val d = System.nanoTime() - t; slow = maxOf(slow, d); sum += d; count++; b.talk.frame(f, p); next += 32; delay(maxOf(0, next - now())); return p }
@@ -157,7 +162,7 @@ class Probe : BroadcastReceiver() {
             fun look() { val s = b.talk.state.value; val said = s.lines.getOrNull(at)?.said ?: ""; if (said.isNotBlank() && words == 0L) words = now() - began; if (said != text) { text = said; settled = now() }; if (s.phase == Phase.Speaking && spoke == 0L) spoke = now() - last }
             for (k in 0 until pcm.size / 512) { if (put(pcm.copyOfRange(k * 512, k * 512 + 512).let { near?.of(it) ?: it }) > .5f) last = now(); look() }
             watch.note("--- last word was at ${last - began}")
-            val from = now(); while (now() - from < 12_000) { put(quiet()); look(); val s = b.talk.state.value; val l = s.lines.getOrNull(at); if (l != null && !l.live && s.phase == Phase.Listening && now() - from > 1_500 && (l.who != io.github.subhadeeproy3902.speakforme.core.Who.Me || spoke > 0)) break }
+            val from = now(); while (now() - from < 12_000) { put(quiet()); look(); val s = b.talk.state.value; val l = s.lines.getOrNull(at); if (l != null && !l.live && s.phase == Phase.Listening && now() - from > 1_500 && (spoke > 0 || l.who != io.github.subhadeeproy3902.speakforme.core.Who.Me && !b.ui.value.prefs.aloud) && l.voice != io.github.subhadeeproy3902.speakforme.core.Voice.Waiting) break }
             for (l in b.talk.state.value.lines.drop(at)) say("$name ${l.who}: “${l.heard}” => “${l.said}” means=“${l.means}” waited=${l.waited} voice=${l.voice} live=${l.live}")
             say("$name (${pcm.size / 16} ms long): first translated words $words ms after the start, last change of the text ${if (settled > 0) settled - last else "never"} ms after the last word, voice ${if (spoke > 0) "$spoke ms after the last word" else "silent"}, trouble=${b.talk.state.value.trouble}")
         }

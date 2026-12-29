@@ -126,6 +126,7 @@ class Speaker(private val audio: AudioManager, started: (Long) -> Unit, ended: (
     override fun say(turn: Long, pcm: ShortArray, rate: Int) = loud.say(turn, pcm, rate)
     override fun sayWhole(turn: Long, pcm: ShortArray, rate: Int) = loud.say(turn, pcm, rate, whole = true)
     override fun finish(turn: Long) = loud.finish(turn)
+    override fun expect() = loud.expect(24_000)
     override fun stop() { loud.stop(); quiet.stop() }
     @Volatile override var ear = false
     override fun whisper(pcm: ShortArray, rate: Int) = quiet.say(0, pcm, rate)
@@ -159,9 +160,16 @@ class PhoneVoice(private val app: Context) {
     /** Looks again: a voice may have been added. */
     suspend fun has(l: Lang) = pick(l, fresh = true).also { if (it == null) picked.remove(l) } != null
 
+    /** When each voice was last used. */ private val used = ConcurrentHashMap<Lang, Long>()
+    /**
+     * Android puts a voice to sleep when it was not needed for a while, and then its next sentence takes 1.1 to 1.3 seconds instead of 0.2 (Hindi and English on a Redmi, 29 December 2026).
+     * So it says something for nobody to hear while the other person is still talking. It must not come out of [done]: that wakes nobody up.
+     */
+    suspend fun wake(l: Lang) { if (android.os.SystemClock.elapsedRealtime() - (used[l] ?: -100_000L) < 40_000) return; pick(l)?.let { used[l] = android.os.SystemClock.elapsedRealtime(); make(hello.getValue(l), it) } }
+
     suspend fun speak(text: String, l: Lang): Sound? {
         val id = "${l.code}:$text"; synchronized(done) { done[id] }?.let { return it }
-        return make(text, pick(l) ?: return null)?.tight()?.also { synchronized(done) { done[id] = it } }
+        return make(text, pick(l) ?: return null)?.tight()?.also { used[l] = android.os.SystemClock.elapsedRealtime(); synchronized(done) { done[id] = it } }
     }
     private suspend fun make(text: String, v: Voice): Sound? {
         val f = File(app.cacheDir, "voice-${synchronized(this) { n++ }}.wav"); val w = CompletableDeferred<Boolean>()
