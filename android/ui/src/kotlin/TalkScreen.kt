@@ -183,8 +183,8 @@ import io.github.subhadeeproy3902.speakforme.core.Who
                 if (ui.prefs.manglish && open && into == Lang.Ml) Txt(Manglish.of(l.said), Type.small, c.onYouSoft, Modifier.padding(top = 2.dp))
             }
             if (open && l.means != null) Txt("They hear: ${l.means}", Type.small, c.onYouSoft, Modifier.padding(top = 6.dp))
+            if (!l.sure && l.said.isNotBlank() && !l.live && (newest || open)) Txt("I'm not sure this is right.", Type.label, c.onYou, Modifier.padding(top = 10.dp))
             if (open) when (l.voice) {
-                Voice.Unsure -> { Txt("I'm not sure this is right.", Type.label, c.onYou, Modifier.padding(top = 10.dp)); Row(Modifier.offsetStart()) { Small(Icons.speaker, "Say it anyway", c.onYou) { does.say(l) } } }
                 Voice.Speaking -> Row(Modifier.padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { Bars(level, c.onYou); Spacer(Modifier.width(10.dp)); Txt("Saying it in ${(Lang.ofScript(l.said) ?: theirs).english}", Type.label, c.onYou) }
                 else -> if (l.said.isNotBlank()) Row(Modifier.padding(top = 6.dp).offsetStart(), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) { Small(Icons.speaker, "Say again", c.onYou) { does.say(l) }; Small(Icons.large, "Show", c.onYou) { nav.show(l.said, l.heard) } }
                 else Bars(level, c.onYou, Modifier.padding(top = 10.dp).size(26.dp, 16.dp))
@@ -209,16 +209,17 @@ private fun Modifier.offsetStart() = this.graphicsLayer { translationX = -10.dp.
     val alone = ui.hearsAlone
     val n = when {
         !ui.phone.mic -> N(Icons.mic, "The app needs the microphone to hear.", "Allow") { does.fix(Need.Mic) }
-        t.notReady || !ui.ready -> N(Icons.key, "One step left before it can translate.", "Set up") { nav.go(Place.Setup) }
+        t.notReady || !ui.ready -> N(Icons.download, "One step left before it can translate.", "Set up") { nav.go(Place.Setup) }
+        ui.phone.waking && ui.hearsAlone -> N(Icons.mic, "Getting the translator ready, a few seconds. You can already talk.")
         ui.phone.call && t.phase == Phase.Off -> N(Icons.mic, "You are on a call. It listens again when the call ends.")
         t.trouble == Trouble.BadKey -> N(Icons.key, "Google did not accept your key.", "Check it") { nav.go(Place.Key) }
         t.trouble == Trouble.Limit -> N(Icons.warn, if (alone) "Google says: too many requests. The phone translates on its own." else "Google says: too many requests. Try again in a minute.")
         t.trouble != null -> N(Icons.offline, if (alone) "No internet. The phone translates on its own." else if (ui.typesAlone) "No internet. Phrases and typing still work." else "No internet. The phrases still work.", if (alone) null else "Phrases") { nav.go(Place.Phrases) }
         ui.phone.blocked && t.phase != Phase.Off -> N(Icons.mic, "Another app is using the microphone.")
         ui.phone.mute && t.phase != Phase.Off -> N(Icons.speaker, "The sound is low. They may not hear the phone.", "Turn up") { does.turnUp() }
+        t.drowned && t.phase != Phase.Off -> N(Icons.warn, "It is loud here. Hold the phone close to whoever is speaking.")
         t.missed -> N(Icons.mic, "I didn't catch that. Please say it once more.")
         t.only != null -> N(Icons.swap, if (t.only == Who.Me) "Only you are speaking now, in ${ui.prefs.read.english}." else "Only they are speaking now, in ${ui.prefs.theirs.english}.", "Both") { does.side(null) }
-        t.alone -> N(Icons.offline, "Translating without the internet. Short sentences work best.")
         else -> return
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(18.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(18.dp)).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {

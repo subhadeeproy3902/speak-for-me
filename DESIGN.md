@@ -32,7 +32,8 @@
 | Tap a ready answer ("Yes", "How much is this?") | The phone says it, and it appears in the conversation |
 | Tap an older line | Shows the original words and the buttons again |
 
-- **When it is not sure, it asks.** An uncertain translation is shown, not spoken, with a "Say it anyway" button.
+- **When it is not sure, it says so.** An uncertain translation is spoken, so the conversation does not stop, and marked "I'm not sure this is right."
+- **When the place is too loud,** it says what helps: "Hold the phone close to whoever is speaking."
 - **Problems are said in one plain sentence**, with one button that helps: no internet, microphone taken by another app, a phone call, sound too low, key not accepted.
 
 ## 3. The other screens

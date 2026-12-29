@@ -14,6 +14,8 @@ interface Track {
     val ahead: Int
     /** Milliseconds of silence it needs before the first loud word. */
     val wait: Long get() = 100
+    /** Milliseconds between the last sample it counts and the moment nothing sounds any more. */
+    val late: Long get() = 60
     fun close()
 }
 
@@ -68,7 +70,7 @@ class Player(
         /** Silence in front of the voice, never more than 60 ms of it waiting. A cold loudspeaker needs a moment to wake up: the first word used to hit it at full strength, and that cracked. */
         fun warm(t: Track): Boolean { while (on() && left(t) < rate * 60 / 1000) if (!put(t, ShortArray(rate / 50), voiced = false)) return false; return true }
         /** That was all, as far as anybody knows. A little silence behind it keeps the loudspeaker calm, and if more comes after all, it simply goes on. */
-        fun rest(t: Track) { over = clock() + left(t) * 1000 / rate + 60 }
+        fun rest(t: Track) { over = clock() + left(t) * 1000 / rate + t.late }
         try {
             while (on()) {
                 var turn = false; var others = false                                                // turn: goes on at another rate. others: somebody else is waiting to be heard
@@ -124,6 +126,7 @@ class Player(
         /** Milliseconds of voice to have in hand before it begins, and before it goes on after running dry. */ @Volatile var cushion = 700
         /** Too little in hand and nothing new for this long: then what is there is said. Shorter, and it begins with one word and stops. */ @Volatile var still = 550
         /** The loudest that s and ch may be, out of 32767. */ @Volatile var hiss = 5_500
+        /** Send the deep sounds to the small loudspeaker too. Only the test build does, to compare. */ @Volatile var deep = false
         /** How often a voice ran dry since the app was started. */ @Volatile var holes = 0
         /** How often a loudspeaker was switched on. */ @Volatile var opened = 0
     }
@@ -151,14 +154,28 @@ internal class Calmer(rate: Int) {
     }
 }
 
+/**
+ * Takes out what lies below 200 Hz. The loudspeaker of a phone cannot play it, but it has to move for it all the same: 40 percent of the power of a woman's voice went there,
+ * and that leaves less room for what people hear. Two filters of second order, one after the other (Butterworth, fourth order).
+ */
+internal class Lighter(rate: Int) {
+    private class One(rate: Int, q: Double) {
+        private val w = 2 * Math.PI * 200 / rate; private val c = Math.cos(w); private val al = Math.sin(w) / (2 * q); private val a0 = 1 + al
+        private val b0 = (1 + c) / 2 / a0; private val b1 = -(1 + c) / a0; private val a1 = -2 * c / a0; private val a2 = (1 - al) / a0; private var z1 = 0.0; private var z2 = 0.0
+        fun of(x: Double): Double { val y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b0 * x - a2 * y; return y }
+    }
+    private val one = One(rate, .5412); private val two = One(rate, 1.3066)
+    fun of(a: ShortArray) { for (i in a.indices) a[i] = two.of(one.of(a[i].toDouble())).toInt().coerceIn(-32768, 32767).toShort() }
+}
+
 /** The sound that has arrived and is not played yet. Hands it out evenly loud, without ever clipping, and with soft edges. */
 internal class Hand(private val louder: Float) {
     private val parts = ArrayDeque<ShortArray>(); private var from = 0; var size = 0; private set
     private var block = 120; var reserve = 240; private set                  // 5 ms, and 10 ms that are kept back to see what comes and to fade out with
     private var gain = 0f; private var rising = 0
-    fun at(rate: Int) { block = rate / 200; reserve = block * 2; gain = 0f; known = -1; calmer = Calmer(rate) }
-    private var calmer = Calmer(24_000)
-    fun add(pcm: ShortArray) { val a = pcm.copyOf(); soften(a); parts += a; size += a.size }
+    fun at(rate: Int) { block = rate / 200; reserve = block * 2; gain = 0f; known = -1; calmer = Calmer(rate); lighter = Lighter(rate) }
+    private var calmer = Calmer(24_000); private var lighter = Lighter(24_000)
+    fun add(pcm: ShortArray) { val a = pcm.copyOf(); soften(a); if (louder > 1 && !Player.deep) lighter.of(a); parts += a; size += a.size }
     private var lastLoud = false; private var zeros = 0
     /**
      * Google sometimes drops its voice in the middle of a sound: 4377, 4463, 4530, 0, 0, 0. That is a loud crack.
@@ -217,5 +234,5 @@ internal class Hand(private val louder: Float) {
         return out
     }
     /** A little below the highest there is: the phone's own sound effects need some room. */
-    private companion object { const val TOP = 26_000f }
+    private companion object { const val TOP = 23_000f }
 }

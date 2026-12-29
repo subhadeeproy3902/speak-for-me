@@ -72,6 +72,13 @@ class TalkTest {
         f.begin(); var heard = 0; repeat(120) { i -> if (f.of(noise(if (i % 25 < 3) 53.0 else 67 + d.nextGaussian() * 3), .95f, true)) heard++ }; assertTrue("$heard of 105", heard > 95)
         var still = 0; repeat(40) { if (f.of(noise(52 + d.nextGaussian() * 1.5), .9f, true)) still++ }; assertTrue("the crowd was taken for the speaker $still times", still <= 3)
     }
+    /** No filter makes up for a crowd that is as loud as the speaker, but holding the phone closer does. So the app has to notice it, and only then. */
+    @Test fun itNoticesWhenThePlaceIsTooLoud() {
+        for ((above, loud) in listOf(40.0 to false, 28.0 to false, 24.0 to false, 13.0 to true, 9.0 to true)) {
+            val d = java.util.Random(8); fun noise(db: Double) = ShortArray(512) { (d.nextGaussian() * Math.pow(10.0, db / 20)).toInt().coerceIn(-32768, 32767).toShort() }
+            val f = Front(); repeat(100) { f.of(noise(30.0), .8f, false) }; f.begin(); repeat(90) { i -> f.of(noise(if (i % 25 < 3) 30.0 else 30 + above + d.nextGaussian() * 2), .95f, true) }; repeat(20) { f.of(noise(30.0), .8f, true) }; assertEquals("$above dB above the place", loud, f.drowned)
+        }
+    }
     @Test fun inAQuietRoomASoftVoiceCountsToo() {
         val f = Front(); val d = java.util.Random(6); fun noise(db: Double) = ShortArray(512) { (d.nextGaussian() * Math.pow(10.0, db / 20)).toInt().toShort() }
         repeat(100) { f.of(noise(18.0), .02f, false) }; var ok = 0; repeat(60) { if (f.of(noise(38 + d.nextGaussian() * 4), .9f, true)) ok++ }; assertTrue("$ok of 60", ok >= 57)
@@ -196,10 +203,10 @@ class TalkTest {
         assertEquals(1, s.said.size); assertEquals("ബസ് എവിടെ", s.lines.single().said)
     }
 
-    @Test fun anUnsureTranslationIsShownNotSpoken() = runTest {
+    /** An interpreter who is not sure still says it. Silence would leave both waiting. The screen says that it may be wrong. */
+    @Test fun anUnsureTranslationIsSpokenAndMarked() = runTest {
         val s = Stage(this, sure = false); s.who = Who.Me; s.silence(300); s.speech(2000); s.silence(1500)
-        assertTrue(s.said.isEmpty()); assertEquals(Voice.Unsure, s.lines.single().voice)
-        s.talk.again(s.lines.single().id); s.silence(100); assertEquals(1, s.said.size)
+        assertEquals(1, s.said.size); assertFalse(s.lines.single().sure)
     }
 
     @Test fun onlyWhenIHoldTheButton() = runTest {

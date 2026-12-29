@@ -38,9 +38,9 @@ enum class Shade(val title: String) { Phone("Automatic"), Light("Light"), Dark("
 @Immutable data class Phone(
     val mic: Boolean = true, val key: Boolean = true, val voice: Boolean = true, val battery: Boolean = true, val overlay: Boolean = false, val notify: Boolean = true,
     val earbuds: String? = null, val xiaomi: Boolean = false, val mbToday: Int = 0, val packs: List<Pack> = emptyList(), val version: String = "1.0",
-    /** Another app has the microphone. */ val blocked: Boolean = false, /** The loudspeaker is almost off. */ val mute: Boolean = false, /** It waits until a phone call is over. */ val call: Boolean = false,
+    /** Another app has the microphone. */ val blocked: Boolean = false, /** The loudspeaker is almost off. */ val mute: Boolean = false, /** It waits until a phone call is over. */ val call: Boolean = false, /** The translator is being loaded into memory. */ val waking: Boolean = false,
 ) {
-    fun has(pack: Lang) = packs.any { it.id == pack.code && it.done }
+    fun has(pack: String) = packs.any { it.id == pack && it.done }
 }
 enum class Need { Mic, Voice, Battery, Autostart, Overlay, Notify }
 
@@ -53,11 +53,12 @@ enum class Need { Mic, Voice, Battery, Autostart, Overlay, Notify }
     val talk: TalkState = TalkState(), val prefs: Prefs = Prefs(), val phone: Phone = Phone(), val typed: Typed = Typed(), val photo: Photo = Photo(),
     val key: KeyTry = KeyTry(), val history: List<Line> = emptyList(), val steps: List<Step> = emptyList(), /** The phrase or voice being played. */ val playing: String? = null,
 ) {
-    /** It understands the other person without the internet. */
-    val hearsAlone get() = phone.has(prefs.theirs)
+    private val pair get() = if (Lang.En in prefs.both) "english" else "indic"
+    /** The phone interprets by itself, without the internet. */
+    val hearsAlone get() = phone.has("hear") && phone.has(pair)
     val ready get() = phone.mic && (phone.key || hearsAlone)
-    /** English and Malayalam are built in. Hindi and Bengali come with their download. */
-    val typesAlone get() = listOf(prefs.read, prefs.theirs).all { it == Lang.En || it == Lang.Ml || phone.has(it) }
+    /** English and Malayalam are built in, the rest comes with the download. */
+    val typesAlone get() = phone.has(pair) || listOf(prefs.read, prefs.theirs).all { it == Lang.En || it == Lang.Ml }
 }
 
 enum class Place { Talk, Face, Show, Type, Photo, Phrases, History, Settings, Voice, Key, Offline, Setup, Check, About }

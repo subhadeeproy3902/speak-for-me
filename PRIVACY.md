@@ -2,11 +2,13 @@
 
 Speak for Me has no server, no account, no ads and no tracking. The people who made it receive nothing from your phone.
 
+**Once the translator is downloaded (Settings, "Translator"), conversations are understood, translated and spoken on the phone. Nothing that is said leaves it.**
+
 ## What leaves your phone
 
 | What | When | Where to |
 |---|---|---|
-| The sound of a sentence | While the app is listening and uses the internet | Google (Gemini API), with your own key |
+| The sound of a sentence | Only without the download, and only if you added your own Google key: while the app is listening | Google (Gemini API), with your own key |
 | Text you type, and sentences to translate back | When it is translated online | Google |
 | A photo you take or choose on the Photo page | When it is read | Google |
 | A request for a file | When you download a language for offline use | Hugging Face, and Mozilla's files on Google Storage |

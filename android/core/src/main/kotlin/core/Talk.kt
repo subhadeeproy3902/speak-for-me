@@ -13,7 +13,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-enum class Voice { None, Waiting, Speaking, Said, Unsure }
+enum class Voice { None, Waiting, Speaking, Said }
 
 /** One thing somebody said. */
 data class Line(
@@ -35,6 +35,7 @@ data class TalkState(
     val lines: List<Line> = emptyList(),
     /** The next (or current) sentence is known to be yours: you hold or tapped the button. */ val myTurn: Boolean = false,
     /** The phone could not make out the last thing you said. */ val missed: Boolean = false,
+    /** The place is so loud that the last sentence was hard to hear. */ val drowned: Boolean = false,
     val trouble: Trouble? = null,
     /** The phone is translating by itself, without the internet. */ val alone: Boolean = false,
     /** Nothing can translate yet: no Google key and no offline pack. */ val notReady: Boolean = false,
@@ -140,7 +141,7 @@ class Talk(
 
     // ------------------------------------------------ what the app does
 
-    fun start() = post { on = true; mute = false; reset(); show { it.copy(phase = Phase.Listening, trouble = null, missed = false, notReady = pick() == null) } }
+    fun start() = post { on = true; mute = false; reset(); show { it.copy(phase = Phase.Listening, trouble = null, missed = false, drowned = false, notReady = pick() == null) } }
     /** Stops listening. A sentence that was being said is still translated, and spoken if it was yours, unless `silent`. */
     fun pause(silent: Boolean = false) = post {
         silence(); on = false; mute = silent; turn?.let { cut(it) }
@@ -237,7 +238,7 @@ class Talk(
     private fun end(t: Turn) {
         t.ended = t.loudest; if (quiet < 224) t.by?.pause(t.id); t.by?.end(t.id); turn = null; quiet = 0; hot = 0; before.clear()
         if (myTurnUntil > 0) myTurnUntil = 0
-        show { it.copy(phase = if (loud) Phase.Speaking else Phase.Listening, myTurn = holding) }
+        val drowned = front.drowned; show { it.copy(phase = if (loud) Phase.Speaking else Phase.Listening, myTurn = holding, drowned = drowned) }
         pump(); release(t)
         if (t.by == null) forget(t)
         if (t.who == Who.Them && !(rules().aloud && !mouth.ear)) expect()             // nothing will be said aloud, so the next one may speak at once
@@ -300,7 +301,6 @@ class Talk(
         val who = t.who ?: return
         if (t.ended == 0L || t.released || t.hushed || t.voice.isEmpty() || (mute && !t.asked)) return
         if (who == Who.Them && (!on || !rules().aloud || mouth.ear)) return
-        if (who == Who.Me && !t.sure && !t.asked) { line(t) { it.copy(voice = Voice.Unsure) }; return }
         if (mustWait(t)) { if (t !in waiting) waiting += t; return }
         take(t)
     }

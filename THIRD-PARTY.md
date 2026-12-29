@@ -17,13 +17,12 @@ The app's own code is [MIT](LICENSE). These parts belong to others. Their licenc
 | [OkHttp](https://github.com/square/okhttp), [Kotlin](https://github.com/JetBrains/kotlin), [Jetpack Compose](https://developer.android.com/jetpack/compose) | Square, JetBrains, Google | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | Libraries |
 | [Live Translate](https://github.com/luoxiaoxin123/live-translate) | Live Translate contributors | [Apache 2.0](licenses/live-translate.txt) | Reference for the connection to Google |
 
-## Downloaded only when you ask for offline speech
+## Downloaded only when you ask for it
 
-| Part | By | Licence |
-|---|---|---|
-| [IndicConformer](https://github.com/AI4Bharat/IndicConformerASR) (Malayalam, Hindi, Bengali) | AI4Bharat | [MIT](licenses/indic-conformer.txt) |
-| Parakeet TDT-CTC 110M (English) | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| [Firefox Translations models](https://github.com/mozilla/translations) (Hindi, Bengali) | Mozilla | [MPL 2.0](licenses/firefox-translations-models.txt) |
+| Part | By | Licence | What it is |
+|---|---|---|---|
+| [SraVaani 1.5](https://huggingface.co/ARTPARK-IISc/SraVaani-1.5), as [converted by Sumanth Bolle](https://huggingface.co/SumanthBolle/SraVaani-1.5-sherpa-onnx-int8) | ARTPARK, Indian Institute of Science | [MIT](licenses/sravaani.txt) | Understands speech. `assets/hear/plan.onnx` is our own, faster way through the same weights |
+| [IndicTrans2](https://github.com/AI4Bharat/IndicTrans2), small versions, as [converted by hari31416](https://huggingface.co/hari31416) | AI4Bharat | [MIT](licenses/indictrans2.txt) | Translates |
 
 ## The online translation
 

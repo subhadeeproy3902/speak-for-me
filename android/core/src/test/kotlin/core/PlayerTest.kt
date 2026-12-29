@@ -53,11 +53,12 @@ class PlayerTest {
     @Test fun theFirstWordDoesNotCrack() {
         val out = java.util.Collections.synchronizedList(ArrayList<Short>())
         val p = Player("t", { r -> object : Track { val t = Fake(r); override val ahead get() = t.ahead; override fun heard() = t.heard(); override fun close() = t.close(); override fun write(pcm: ShortArray, from: Int, n: Int) = t.write(pcm, from, n).also { k -> for (i in from until from + k) out += pcm[i] } } }, { note("start $it") }, { note("end $it") }, louder = 1.8f)
-        val voice = ShortArray(48_000) { ((if (it < 2400) 1_100 else 22_000) * kotlin.math.sin(it * .05)).toInt().toShort() }      // a soft beginning, and then it is loud at once
+        val voice = ShortArray(48_000) { ((if (it < 2400) 1_100 else 22_000) * kotlin.math.sin(it * .25)).toInt().toShort() }      // a soft beginning, and then it is loud at once
         for (k in 0 until 8) { p.say(1, voice.copyOfRange(k * 6000, k * 6000 + 6000), 24_000); Thread.sleep(100) }; p.finish(1); wait(6000) { "end 1" in words }
         val a = out.toShortArray(); val first = a.indexOfFirst { it != 0.toShort() }; println("silence before the first word: ${first / 24} ms"); assertTrue("$first", first / 24 >= 140)
-        val from = first - 1; val gains = (0 until 48_000 - 480 step 120).mapNotNull { k -> val i = (k until k + 120).maxBy { kotlin.math.abs(voice[it].toInt()) }; if (kotlin.math.abs(voice[i].toInt()) < 150 || k < 480) null else a.getOrElse(from + i) { 0 } / voice[i].toFloat() }
-        val worst = gains.zipWithNext { x, y -> kotlin.math.abs(y / x - 1) }.max(); println("the loudness changes by at most ${(worst * 100).toInt()}% in 5 ms"); assertTrue("$worst", worst < .06); assertTrue(a.maxOf { kotlin.math.abs(it.toInt()) } <= 26_100)
+        fun top(x: ShortArray, at: Int) = (at until at + 120).maxOf { kotlin.math.abs(x.getOrElse(it) { 0 }.toInt()) }
+        val from = first - 1; val gains = (0 until 48_000 - 480 step 120).mapNotNull { k -> if (top(voice, k) < 150 || k < 480 || k in 2_280..2_400) null else top(a, from + k) / top(voice, k).toFloat() }      // the blocks where the soft and the loud part meet cannot be measured
+        val worst = gains.zipWithNext { x, y -> kotlin.math.abs(y / x - 1) }.max(); println("the loudness changes by at most ${(worst * 100).toInt()}% in 5 ms"); assertTrue("$worst", worst < .06); assertTrue(a.maxOf { kotlin.math.abs(it.toInt()) } <= 23_100)
     }
     /** "too bad to hear if the network is glitching": pieces that come late, again and again. It breaks off once at most, then it waits until it has more, and the next voice is careful from the start. */
     @Test fun onABadNetworkItWaitsLonger() {
@@ -131,9 +132,14 @@ class PlayerTest {
     }
 
     @Test fun louderWithoutCrackling() {
-        val h = Hand(2.4f); h.at(24000); h.add(ShortArray(24000) { ((if (it < 9000) 5000 else minOf(26000, 5000 + (it - 9000) * 50)) * kotlin.math.sin(it * .05)).toInt().toShort() }); h.fadeIn(); val out = ArrayList<Short>(); while (h.size >= 480 + h.reserve) { out.addAll(h.take(480).toList()) }; out.addAll(h.fadeOut().toList())
-        assertEquals(24000, out.size); val top = out.maxOf { kotlin.math.abs(it.toInt()) }; assertTrue("$top", top in 25_000..26_100); assertTrue("${out.subList(400, 1700).max()}", out.subList(400, 1700).max() in 11_000..12_100); assertEquals(0, out.last().toInt()); assertEquals(0, out.first().toInt())
-        var jump = 0; for (i in 1 until out.size) jump = max(jump, kotlin.math.abs(out[i] - out[i - 1])); assertTrue("jump of $jump", jump < 1600)
+        val h = Hand(2.4f); h.at(24000); h.add(ShortArray(24000) { ((if (it < 9000) 5000 else minOf(26000, 5000 + (it - 9000) * 50)) * kotlin.math.sin(it * .15)).toInt().toShort() }); h.fadeIn(); val out = ArrayList<Short>(); while (h.size >= 480 + h.reserve) { out.addAll(h.take(480).toList()) }; out.addAll(h.fadeOut().toList())
+        assertEquals(24000, out.size); val top = out.maxOf { kotlin.math.abs(it.toInt()) }; assertTrue("$top", top in 22_000..23_100); assertTrue("${out.subList(400, 1700).max()}", out.subList(400, 1700).max() in 11_000..12_100); assertEquals(0, out.last().toInt()); assertEquals(0, out.first().toInt())
+        var jump = 0; for (i in 1 until out.size) jump = max(jump, kotlin.math.abs(out[i] - out[i - 1])); assertTrue("jump of $jump", jump < 3_600)                                   // the tone itself moves 3450 a sample
+    }
+    /** Only what a small loudspeaker cannot play is taken out, and where two pieces meet nothing jumps. */
+    @Test fun theDeepestSoundsStayAway() {
+        fun level(hz: Int): Double { val l = Lighter(24_000); val a = ShortArray(24_000) { (10_000 * kotlin.math.sin(2 * Math.PI * hz * it / 24_000)).toInt().toShort() }; val out = a.toList().chunked(777).flatMap { c -> c.toShortArray().also(l::of).toList() }.drop(6_000); var j = 0; for (i in 1 until out.size) j = max(j, kotlin.math.abs(out[i] - out[i - 1])); assertTrue("$hz Hz jumps $j", j <= 10_000 * 2 * Math.PI * hz / 24_000 + 3); return 20 * kotlin.math.log10(out.maxOf { kotlin.math.abs(it.toInt()) } / 10_000.0) }
+        assertTrue("${level(60)}", level(60) < -38); assertTrue("${level(100)}", level(100) < -22); assertTrue("${level(200)}", level(200) in -3.4..-2.6); for (hz in listOf(300, 400, 1_000, 5_000)) assertTrue("$hz: ${level(hz)}", level(hz) in -.4..0.1)
     }
     @Test fun loudnessFollowsTheSound() { var top = 0f; var last = 1f; val p = Player("l", { Fake(it) }, level = { top = max(top, it); last = it }); p.say(1, sound(100), 24000); p.finish(1); wait { last == 0f && top > 0 }; assertTrue(top in .4f..(.6f)); assertEquals(0f, last) }
 

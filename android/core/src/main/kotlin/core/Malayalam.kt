@@ -176,11 +176,14 @@ object MlNumbers {
 
     private val endings = mapOf("" to "", "ANN" to " ആണ്", "AN" to " ആണ്", "AyiTT" to " ആയിട്ട്", "O" to " ഓ", "E" to "", "um" to "", "in" to "", "inu" to "", "e" to "", "u" to "", "A" to " ആ", "AyI" to " ആയി", "AyirunnU" to " ആയിരുന്നു", "Avum" to " ആവും", "Akum" to " ആകും")
 
-    fun toDigits(text: String): String {
+    fun toDigits(text: String) = write(text, 11)
+    /** Every number as digits, also the small ones and "the fifth". Only for comparing. */
+    fun all(text: String) = write(text.replace("പൂജ്യം", "0"), 1)
+    private fun write(text: String, least: Int): String {
         val s = Syllables.tidy(text); val out = StringBuilder(); var i = 0
         while (i < s.length) {
             if (!Syllables.isLetter(s[i])) { out.append(s[i++]); continue }
-            val hit = number(s, i)
+            val hit = number(s, i, least)
             if (hit == null) { while (i < s.length && Syllables.isLetter(s[i])) out.append(s[i++]) }
             else { out.append(hit.first); i = hit.second }
         }
@@ -188,13 +191,14 @@ object MlNumbers {
     }
 
     /** The number starting at `from`, as written digits, and where it ends. */
-    private fun number(s: String, from: Int): Pair<String, Int>? {
+    private fun number(s: String, from: Int, least: Int): Pair<String, Int>? {
         var total = 0L; var part = 0L; var at = from; var end = from; var open = true; var tail = ""; var words = 0
         while (true) {
             var j = at; while (j < s.length && Syllables.isLetter(s[j])) j++
             if (j == at) break
             val w = say(s.substring(at, j))
-            if (words == 0) halves[w]?.let { return (if (it % 1 == 0.0) "${it.toInt()}" else "$it") to j }
+            if (words == 0) halves[w]?.let { return (if (s.startsWith("മണി", j + 1)) "${it.toInt()}:30" else "$it") to j }
+            if (least < 11 && words == 0) thousand(w)?.let { p -> if (p.rest.startsWith("ar") && p.value < 13 || w.startsWith("patt") && p.rest == "ar") return " ${p.value}.5 " to j }      // half past
             val scale = when { w.startsWith("lakSam") || w.startsWith("lakZam") -> 100_000 to 6; w.startsWith("lakSatti") || w.startsWith("lakZatti") -> 100_000 to 8; w.startsWith("kOTi") -> 10_000_000 to 4; else -> null }
             if (scale != null && (words > 0 || w.length >= scale.second)) {
                 val left = w.drop(scale.second)
@@ -203,7 +207,7 @@ object MlNumbers {
                 total += times * scale.first; part = 0; open = w.contains("atti"); tail = endings.getValue(left); end = j; words++
                 if (!open || tail.isNotEmpty()) break
             } else {
-                val p = if (w == "oru") Part(1, false, "") else thousand(w)
+                val p = (if (w == "oru") Part(1, false, "") else thousand(w))?.let { if (least < 11 && (it.rest.startsWith("Am") || it.rest.startsWith("i") || it.rest.startsWith("e") || it.rest.startsWith("u"))) Part(it.value, it.open, "") else it }
                 if (p == null || p.rest !in endings || (!open && words > 0)) break
                 if (words > 0 && part > 0 && p.value >= part) break
                 if (w == "oru" && !nextIsScale(s, j)) break
@@ -217,7 +221,7 @@ object MlNumbers {
             at = k
         }
         val value = total + part
-        return if (words == 0 || value < 11) null else "$value$tail" to end
+        return if (words == 0 || value < least) null else "$value$tail" to end
     }
 
     private fun nextIsScale(s: String, from: Int): Boolean {

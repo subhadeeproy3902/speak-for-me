@@ -8,6 +8,23 @@ object Native {
     external fun translate(engine: Long, text: ByteArray, beam: Int, n: Int): ByteArray
     external fun score(engine: Long, source: ByteArray, target: ByteArray): Float
     external fun close(engine: Long)
+
+    /** The bigger translator for all four languages, see [Bridge]. `build` makes its one file out of the downloaded ones and answers with nothing, or with what went wrong. */
+    external fun build(recipe: ByteArray, folder: ByteArray, out: ByteArray): ByteArray
+    external fun openBridge(file: ByteArray, threads: Int): Long
+    external fun ask(engine: Long, source: IntArray, beam: Int, most: Int): ByteArray
+    external fun rate(engine: Long, source: IntArray, target: IntArray): Float
+    external fun closeBridge(engine: Long)
+    /** Fetches back what the phone has thrown out of its memory. */
+    external fun touch(engine: Long)
+    /** What is being translated right now is no longer wanted. */
+    external fun stop()
+
+    /** Puts the calling thread on the fast processor cores and ahead of other apps, or back. Threads that it starts meanwhile stay there. */
+    external fun fast(on: Boolean)
+    /** How many fast cores this phone has, 0 when it does not tell. */
+    external fun cores(): Int
+    inline fun <T> quickly(work: () -> T): T { fast(true); try { return work() } finally { fast(false) } }
 }
 
 /** Translates text on the phone, one direction. */

@@ -68,8 +68,8 @@ import io.github.subhadeeproy3902.speakforme.core.Lang
             }
             Head("Translation")
             Group {
-                Item("Google key", if (phone.key) "Saved on this phone" else "Not added yet", does = { nav.go(Place.Key) }) { Next() }
-                Line(); Item("Without the internet", if (ui.hearsAlone) "Ready" else if (ui.typesAlone) "Typing and phrases work. Download the rest to talk." else "Phrases work. Download the rest to talk.", does = { nav.go(Place.Offline) }) { Next() }
+                Item("Translator", if (ui.hearsAlone) "On this phone, no limits" else if (phone.packs.any { it.progress != null }) "Downloading…" else "Not downloaded yet", does = { nav.go(Place.Offline) }) { Next() }
+                Line(); Item("Google key", if (phone.key) "Saved. Only used for photos${if (ui.hearsAlone) "" else ", and until the download is done"}." else "Not needed. It can read photos.", does = { nav.go(Place.Key) }) { Next() }
                 Line(); Item("Test the app", "Checks the microphone, translation and voice.", does = { nav.go(Place.Check) }) { Next() }
                 if (phone.mbToday > 0) { Line(); Item("Mobile data today", "${phone.mbToday} MB") }
             }
@@ -145,9 +145,9 @@ object Voices {
 
 @Composable fun OfflineScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) {
     val c = Look.colors; val packs = ui.phone.packs
-    Page("Without the internet", nav, insets) {
+    Page("Translator", nav, insets) {
         Scroll(insets) {
-            Txt(if (ui.typesAlone) "Phrases and typing already work without the internet. To also talk without it, download these once. Use Wi-Fi if you can." else "Phrases already work without the internet. To talk and type without it, download these once. Use Wi-Fi if you can.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
+            Txt(if (ui.hearsAlone) "Everything happens on this phone. It is free, has no limits, and needs no internet." else "Download these once. Then the phone understands and translates by itself, free, without limits and without internet. Use Wi-Fi, they are big.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
             Spacer(Modifier.height(8.dp))
             Group {
                 packs.forEachIndexed { i, p ->
@@ -164,7 +164,7 @@ object Voices {
             }
             if (packs.any { it.progress != null }) Txt("Keep the app open while it loads. If it stops, it carries on where it was.", Type.small, c.soft, Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
             Spacer(Modifier.height(10.dp))
-            Group { Toggle("Never use the internet", "Nothing leaves the phone. Slower, and it makes more mistakes.", ui.prefs.offlineOnly) { does.prefs { it.copy(offlineOnly = !it.offlineOnly) } } }
+            Group { Toggle("Never use the internet", "Google is not asked for anything. Reading photos then does not work.", ui.prefs.offlineOnly) { does.prefs { it.copy(offlineOnly = !it.offlineOnly) } } }
         }
     }
 }
@@ -178,7 +178,7 @@ object Voices {
             Spacer(Modifier.height(8.dp))
             Group {
                 Todo("Microphone", "So the app can hear.", p.mic, "Allow") { does.fix(Need.Mic) }
-                Line(); Todo("Translation", if (p.key) "Google key added." else if (ui.hearsAlone) "Offline pack is ready." else "Add a free Google key, or download the offline pack.", p.key || ui.hearsAlone, "Add") { nav.go(Place.Key) }
+                Line(); Todo("Translation", if (ui.hearsAlone) "Ready, on this phone." else if (p.key) "Works with your Google key. Better: download the translator." else "Download the translator once. It is free.", p.key || ui.hearsAlone, "Get") { nav.go(Place.Offline) }
             }
             Head("Better with these")
             Group {
@@ -230,10 +230,10 @@ object Voices {
     }
 }
 private val Credits = listOf(
-    "Google Gemini Live Translate" to "Online speech translation, with your own key",
-    "Firefox Translations models" to "Mozilla, MPL 2.0. Offline text translation",
-    "IndicConformer" to "AI4Bharat, MIT. Offline speech recognition",
-    "Parakeet" to "NVIDIA, CC BY 4.0. Offline speech recognition for English",
+    "Google Gemini Live Translate" to "Reads photos, with your own key",
+    "Firefox Translations models" to "Mozilla, MPL 2.0. Typing before the download",
+    "SraVaani 1.5" to "MIT. Understands speech in four languages",
+    "IndicTrans2" to "AI4Bharat, MIT. Translates between them",
     "FLEURS" to "Google, CC BY 4.0. The recorded sentence in the test",
     "Silero VAD" to "Silero Team, MIT. Notices when somebody talks",
     "Smart Turn" to "Daily, BSD 2-Clause. Notices when a sentence is over",

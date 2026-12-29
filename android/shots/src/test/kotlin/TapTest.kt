@@ -81,7 +81,7 @@ class TapTest {
 
     @Test fun everyPriceIsShown() = on(Ui(TalkState(Phase.Listening, listOf(them(1, "മാസം എണ്ണായിരം രൂപ. അഡ്വാൻസ് ഇരുപതിനായിരം രൂപ.", "₹8,000 a month. The advance is ₹20,000."))), phone = phone)) { _, _ -> text("₹8,000").assertIsDisplayed(); text("₹20,000").assertIsDisplayed() }
 
-    @Test fun anUnsureTranslationAsksFirst() = on(Ui(TalkState(Phase.Listening, listOf(me(1, "The blue gate", "നീല ഗേറ്റ്", "Blue gate", Voice.Unsure, false))), phone = phone)) { log, _ -> text("I'm not sure this is right.").assertIsDisplayed(); text("Say it anyway").performClick(); assertEquals(listOf("say 1"), log.did) }
+    @Test fun anUnsureTranslationIsMarked() = on(Ui(TalkState(Phase.Listening, listOf(me(1, "The blue gate", "നീല ഗേറ്റ്", "Blue gate", Voice.Said, false))), phone = phone)) { log, _ -> text("I'm not sure this is right.").assertIsDisplayed(); text("Say again").performClick(); assertEquals(listOf("say 1"), log.did) }
 
     @Test fun quickAnswersAndLanguage() = on(Ui(line3, phone = phone)) { log, _ ->
         text(Phrases.quick[0].en).performClick(); assertEquals(listOf("reply ${Phrases.quick[0].en}"), log.did)
@@ -112,7 +112,7 @@ class TapTest {
         for ((t, p) in listOf("Type" to Place.Type, "Photo" to Place.Photo, "Phrases" to Place.Phrases, "History" to Place.History)) { text(t).performClick(); waitForIdle(); assertEquals(p, nav.here); icon("Back").performClick(); waitForIdle(); assertEquals(Place.Talk, nav.here) }
         icon("Face to face").performClick(); waitForIdle(); assertEquals(Place.Face, nav.here); icon("Close face to face").performClick(); waitForIdle()
         icon("Settings").performClick(); waitForIdle(); assertEquals(Place.Settings, nav.here)
-        for ((t, p) in listOf("Voice" to Place.Voice, "Google key" to Place.Key, "Without the internet" to Place.Offline, "Test the app" to Place.Check, "Phone setup" to Place.Setup, "About and licences" to Place.About)) { text(t).performScrollTo().performClick(); waitForIdle(); assertEquals(p, nav.here); icon("Back").performClick(); waitForIdle(); assertEquals(Place.Settings, nav.here) }
+        for ((t, p) in listOf("Voice" to Place.Voice, "Google key" to Place.Key, "Translator" to Place.Offline, "Test the app" to Place.Check, "Phone setup" to Place.Setup, "About and licences" to Place.About)) { text(t).performScrollTo().performClick(); waitForIdle(); assertEquals(p, nav.here); icon("Back").performClick(); waitForIdle(); assertEquals(Place.Settings, nav.here) }
     }
 
     @Test fun everySwitch() = on(Ui(phone = phone), Place.Settings) { log, _ ->
@@ -157,7 +157,7 @@ class TapTest {
     }
 
     @Test fun downloadsAndSetup() {
-        on(Ui(phone = phone), Place.Offline) { log, _ -> icon("Download Hear Malayalam").performClick(); log.ui = log.ui.copy(phone = phone.copy(packs = packs(loading = true))); waitForIdle(); icon("Stop the download").performClick(); log.ui = log.ui.copy(phone = phone.copy(packs = packs(done = true))); waitForIdle(); icon("Delete Hear Malayalam").performClick(); assertEquals(listOf("pack ml true", "pack ml false", "pack ml false"), log.did); text("Never use the internet").performClick(); assertTrue(log.ui.prefs.offlineOnly) }
+        on(Ui(phone = phone), Place.Offline) { log, _ -> icon("Download Hearing").performClick(); log.ui = log.ui.copy(phone = phone.copy(packs = packs(loading = true))); waitForIdle(); icon("Stop the download").performClick(); log.ui = log.ui.copy(phone = phone.copy(packs = packs(done = true))); waitForIdle(); icon("Delete Hearing").performClick(); assertEquals(listOf("pack hear true", "pack hear false", "pack hear false"), log.did); text("Never use the internet").performClick(); assertTrue(log.ui.prefs.offlineOnly) }
         on(Ui(phone = Phone(mic = false, key = false, voice = false, battery = false, notify = false, xiaomi = true, packs = packs())), Place.Setup) { log, nav ->
             text("Finish the two steps first").performScrollTo().performClick(); assertTrue(log.did.isEmpty()); for ((t, n) in listOf("Microphone" to Need.Mic, "Stay awake" to Need.Battery, "Pause button in notifications" to Need.Notify, "Malayalam voice for offline" to Need.Voice, "Autostart" to Need.Autostart)) { text(t).performScrollTo().performClick(); assertEquals("fix $n", log.did.last()) }
             log.ui = log.ui.copy(phone = phone); waitForIdle(); text("Start talking").performScrollTo().performClick(); waitForIdle(); assertEquals("mic", log.did.last()); assertEquals(Place.Talk, nav.here)
@@ -174,7 +174,7 @@ class TapTest {
         says(Ui(line3.copy(trouble = Trouble.BadKey), phone = phone), "Google did not accept your key.", "Check it") { _, n -> assertEquals(Place.Key, n.here) }
         says(Ui(line3.copy(trouble = Trouble.NoInternet), phone = phone), "No internet. Phrases and typing still work.", null); says(Ui(line3.copy(trouble = Trouble.NoInternet), phone = phone.copy(packs = packs(done = true))), "No internet. The phone translates on its own.", null)
         says(Ui(line3.copy(trouble = Trouble.NoInternet), Prefs(read = Lang.Hi), phone), "No internet. The phrases still work.", null)
-        says(Ui(line3.copy(trouble = Trouble.Limit), phone = phone), "Google says: too many requests. Try again in a minute.", null); says(Ui(line3.copy(missed = true), phone = phone), "I didn't catch that. Please say it once more.", null)
+        says(Ui(line3.copy(trouble = Trouble.Limit), phone = phone), "Google says: too many requests. Try again in a minute.", null); says(Ui(line3.copy(missed = true), phone = phone), "I didn't catch that. Please say it once more.", null); says(Ui(line3.copy(missed = true, drowned = true), phone = phone), "It is loud here. Hold the phone close to whoever is speaking.", null)
         says(Ui(line3.copy(phase = Phase.Off), phone = phone.copy(call = true)), "You are on a call. It listens again when the call ends.", null)
         says(Ui(line3, phone = phone.copy(blocked = true)), "Another app is using the microphone.", null); says(Ui(line3, phone = phone.copy(mute = true)), "The sound is low. They may not hear the phone.", "Turn up") { l, _ -> assertEquals(listOf("turnUp"), l.did) }
     }

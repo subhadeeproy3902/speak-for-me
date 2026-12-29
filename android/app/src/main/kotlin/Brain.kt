@@ -18,6 +18,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import io.github.subhadeeproy3902.speakforme.core.Ear
 import io.github.subhadeeproy3902.speakforme.core.Engine
 import io.github.subhadeeproy3902.speakforme.core.Google
 import io.github.subhadeeproy3902.speakforme.core.Interpreter
@@ -25,6 +26,7 @@ import io.github.subhadeeproy3902.speakforme.core.Lang
 import io.github.subhadeeproy3902.speakforme.core.Line
 import io.github.subhadeeproy3902.speakforme.core.Live
 import io.github.subhadeeproy3902.speakforme.core.LiveInterpreter
+import io.github.subhadeeproy3902.speakforme.core.Native
 import io.github.subhadeeproy3902.speakforme.core.Near
 import io.github.subhadeeproy3902.speakforme.core.Phase
 import io.github.subhadeeproy3902.speakforme.core.PhoneInterpreter
@@ -85,21 +87,56 @@ class Brain(val app: Application) : Does {
     private val _ui = MutableStateFlow(store.prefs().let { Ui(prefs = it, history = store.history(), typed = Typed(from = it.read, to = it.theirs)) }); val ui = _ui.asStateFlow()
     val asks = MutableSharedFlow<Ask>(extraBufferCapacity = 8)
     private val prefs get() = _ui.value.prefs
-    @Volatile var visible = false; @Volatile private var online = true; @Volatile private var blocked = false
+    @Volatile var visible = false; set(on) { field = on; if (on) { if (!prefs.offlineOnly || hears) warm() } else restLater() }
+    @Volatile private var online = true; @Volatile private var blocked = false
 
     // ------------------------------------------------ the parts
 
     private val vad by lazy { SpeechDetector(app) }; private val ends by lazy { EndDetector(app) }; private val voice by lazy { PhoneVoice(app) }
     private val engines = HashMap<String, Engine?>()
-    private fun engine(from: Lang, to: Lang): Engine? = synchronized(engines) { val pair = from.code + to.code; engines[pair] ?: runCatching { if (Lang.Hi in setOf(from, to) || Lang.Bn in setOf(from, to)) packs.has("$pair.bin")?.let { m -> packs.has("$pair.spm")?.let { v -> Engines.from(m, v) } } else Engines.inside(app, pair) }.getOrNull()?.also { engines[pair] = it } }
-    private val words = Words(::engine)
-    private val ears = HashMap<Lang, PhoneEar>()
-    private fun ear(l: Lang): PhoneEar? = synchronized(ears) { ears[l] ?: packs.has("${l.code}.onnx")?.let { f -> runCatching { PhoneEar(f, app.assets.open("vocab/${l.code}.txt").bufferedReader().readLines()) }.getOrNull()?.also { ears[l] = it } } }
+    /** The small translators inside the app: Malayalam and English, until the big ones are downloaded. */
+    private fun engine(from: Lang, to: Lang): Engine? = synchronized(engines) { val pair = from.code + to.code; engines[pair] ?: runCatching { if (from != to && from in small && to in small) Engines.inside(app, pair) else null }.getOrNull()?.also { engines[pair] = it } }
+    private val small = setOf(Lang.En, Lang.Ml)
+    private val bridges = Bridges(packs)
+    private val words = Words({ f, t -> bridges.of(f, t) }, ::engine)
+    private var ears: AllEar? = null; private val door = Any()
+    /** Loading it takes some seconds the first time. Whoever talks meanwhile is heard right after. */
+    private fun ear(): AllEar = synchronized(door) { ears ?: AllEar(packs.hear ?: error("the hearing part is not there"), plan = plan(app)).also { ears = it } }
+    private val hearing = Ear { pcm, langs -> timed("heard ${pcm.size / 16} ms of sound") { ear().hear(pcm, langs) } }
+    /** What took how long. Only the test build uses it. */
+    @Volatile var clock: ((String) -> Unit)? = null
+    private inline fun <T> timed(what: String, work: () -> T): T { val c = clock ?: return work(); val t = now(); return work().also { c("$what: ${now() - t} ms") } }
+    /** Starts the engine again. Only the test build uses it. */
+    internal fun again() { rest(); fresh() }
+    /** Which ways were already used once: the first sentence takes several times as long. */
+    private val warmed = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val warm = mapOf(Lang.Ml to "ഞാൻ നാളെ രാവിലെ വരാം.", Lang.Bn to "আমি কাল সকালে আসব।", Lang.Hi to "मैं कल सुबह आऊँगा।", Lang.En to "I will come tomorrow morning.")
+    /** After the languages were changed the old translators go, 0.5 GB of memory. A little later, because somebody may have been in the middle of a sentence. */
+    private var tidying: Job? = null
+    /** Loads what the next sentence needs. */
+    private fun wake() { if (!hears) return
+        tidying?.cancel(); tidying = scope.launch(work) { delay(20_000); val b = prefs.both; bridges.keep(listOf(b.theirs to b.mine, b.mine to b.theirs)); warmed.retainAll(setOf(b.theirs.code + b.mine.code, b.mine.code + b.theirs.code)) }
+        scope.launch(work) {
+            val fresh = ears == null; if (fresh) _ui.update { it.copy(phone = it.phone.copy(waking = true)) }
+            try {
+                ear(); val b = prefs.both; bridges.of(b.theirs, b.mine); bridges.of(b.mine, b.theirs)
+                // The very first sentence takes several times as long as the others, so that is not the user's.
+                if (fresh) ear().hear(ShortArray(16_000), setOf(b.mine, b.theirs))
+                for ((f, t) in listOf(b.theirs to b.mine, b.mine to b.theirs)) if (warmed.add(f.code + t.code)) { bridges.of(f, t)?.translate(warm.getValue(f), f, t, 4); if (t == b.theirs || prefs.aloud) voice.speak(warm.getValue(t), t) }
+            } catch (e: Exception) { Log.w("SpeakForMe", "loading", e); asks.tryEmit(Ask.Tell("The translator could not start. Close some other apps and try again.")) }
+            _ui.update { it.copy(phone = it.phone.copy(waking = false)) }
+        } }
+    /** Nobody uses it: after three minutes the memory is given back. */
+    private var resting: Job? = null
+    private fun restLater() { resting?.cancel(); resting = scope.launch { delay(180_000); if (!visible && !mic.on) rest() } }
+    private fun rest() { synchronized(door) { ears?.close(); ears = null }; bridges.close(); warmed.clear() }
 
     private val speaker = Speaker(audio, { talk.voiceStarted(it) }, { talk.voiceEnded(it); if (it == outside.get()) quiet() }) { talk.voiceLevel(it) }
     val talk: Talk = Talk(scope, ::now, speaker, { ends.of(it) > .5f }, { prefs.let { Talk.Rules(it.auto, it.pace.fast, it.pace.slow, it.aloud, it.both, own = it.voice == Live.PHONE) } }, ::pick, { if (it?.alone == true) null else phone() },
         speakIt = { t, l -> withContext(work) { voice.speak(t, l) } },
         translateBack = { said -> withContext(work) { back(said) } }, save = { l -> if (prefs.log && (l.heard.isNotBlank() || l.said.isNotBlank())) scope.launch(Dispatchers.IO) { store.remember(l, System.currentTimeMillis()); _ui.update { it.copy(history = store.history()) } } }, expect = { warm() })
+    /** Only the test build uses it. */
+    internal fun inWords(t: String, from: Lang, to: Lang) = words.translate(t, from, to)
     /** What they hear, in your language, or at least in English. */
     private fun back(said: String) = prefs.both.let { words.translate(said, it.theirs, it.mine) ?: if (it.theirs == Lang.En) null else words.translate(said, it.theirs, Lang.En) }?.text?.ifBlank { null }
     /** Gets the microphone's sound too. Only the test build uses it. */
@@ -119,12 +156,13 @@ class Brain(val app: Application) : Does {
         return liveNow ?: LiveInterpreter(http, "${Live.URL}?key=$k", prefs.both, prefs.voice, scope, ::now) { e -> if (e is Interpreter.Out.Failed) android.util.Log.w("SpeakForMe", "Google: ${e.why}: ${Live.complaint}"); if (e is Interpreter.Out.Failed) restUntil = now() + when (e.why) { Trouble.NoInternet -> 8_000; Trouble.Busy -> 15_000; Trouble.Limit -> 60_000; Trouble.BadKey -> 600_000 }; talk.on(e) }.also { liveNow = it; counted = 0 }
     }
     /** The phone understands them without the internet. */
-    private val hears get() = packs.has("${prefs.theirs.code}.onnx") != null
-    @Synchronized private fun phone(): PhoneInterpreter? = if (!hears) null else phoneNow ?: PhoneInterpreter(prefs.both, ::ear, words, { t, l -> if (l == prefs.theirs || prefs.aloud) voice.speak(t, l) else null }, scope, work) { talk.on(it) }.also { phoneNow = it }
+    private val hears get() = packs.can(prefs.both)
+    @Synchronized private fun phone(): PhoneInterpreter? = if (!hears) null else phoneNow ?: PhoneInterpreter(prefs.both, hearing, { s, f, t -> timed("translated ${s.length} letters") { words.translate(s, f, t) } }, { t, l -> if (l == prefs.theirs || prefs.aloud) timed("voice for ${t.length} letters") { voice.speak(t, l) } else null }, scope, work, { Log.w("SpeakForMe", "on the phone", it) }, stop = { Native.stop() }, soon = { scope.launch(Dispatchers.IO) { bridges.touch() } }) { talk.on(it) }.also { phoneNow = it }
     /** A setting was changed. What is being said right now is still finished the old way. */
-    @Synchronized internal fun fresh() { count(); liveNow?.retire(); liveNow = null; phoneNow = null; restUntil = 0; if (talk.state.value.phase != Phase.Off) warm() }
-    private fun pick(): Interpreter? { val l = if (prefs.offlineOnly) null else live(); val p = phone(); return if (l != null && (p == null || (online && now() >= restUntil))) l else p }
-    private fun warm() { if (online && !prefs.offlineOnly) live()?.warmUp(them = talk.state.value.only != Who.Me, me = talk.state.value.only.let { it == Who.Me || (it == null && prefs.auto) }) else scope.launch(work) { ear(prefs.theirs); ear(prefs.read) } }
+    @Synchronized internal fun fresh() { count(); liveNow?.retire(); liveNow = null; phoneNow = null; restUntil = 0; if (talk.state.value.phase != Phase.Off || (visible && hears)) warm() }
+    /** The phone itself comes first: no limits, no waiting for the net. Google only helps until the downloads are there. */
+    private fun pick(): Interpreter? = phone() ?: if (prefs.offlineOnly) null else live()
+    private fun warm() { if (hears) wake() else if (online && !prefs.offlineOnly && talk.state.value.phase != Phase.Off) live()?.warmUp(them = talk.state.value.only != Who.Me, me = talk.state.value.only.let { it == Who.Me || (it == null && prefs.auto) }) }
 
     init {
         scope.launch { talk.state.collect { t -> _ui.update { it.copy(talk = t) } } }
@@ -147,7 +185,7 @@ class Brain(val app: Application) : Does {
             mic = ok(Manifest.permission.RECORD_AUDIO), key = store.key != null, voice = voice.has(prefs.theirs), battery = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName),
             overlay = Settings.canDrawOverlays(app), notify = Build.VERSION.SDK_INT < 33 || ok(Manifest.permission.POST_NOTIFICATIONS), earbuds = audio.buds()?.productName?.toString(),
             xiaomi = Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco"), mbToday = store.used(0), packs = packs.list(prefs.both), version = BuildConfig.VERSION_NAME,
-            blocked = blocked && mic.on, mute = mute(), call = away,
+            blocked = blocked && mic.on, mute = mute(), call = away, waking = _ui.value.phone.waking,
         )
         _ui.update { it.copy(phone = x) }
     } }
@@ -167,7 +205,7 @@ class Brain(val app: Application) : Does {
             if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { asks.tryEmit(Ask.Allow(Need.Mic)); return }
             if (!hasWayToTranslate) { asks.tryEmit(Ask.Open(Place.Setup)); return }
             talk.start(); mic.open(); warm(); store.wasOn = true; Listener.start(app)
-        } else { mic.close(); talk.pause(); store.wasOn = false; count() }
+        } else { mic.close(); talk.pause(); store.wasOn = false; count(); if (!visible) restLater() }
         Listener.changed(app); refresh()
     }
     /** A phone call needs the microphone more. Whoever starts it again during the call gets it anyway. */
@@ -219,8 +257,9 @@ class Brain(val app: Application) : Does {
         typing = scope.launch {
             delay(350)
             val known = script?.takeIf { !roman }?.let { Words.known(text, it) }?.text(to)
-            val best = known ?: if (online && store.key != null && !prefs.offlineOnly) withTimeoutOrNull(5_000) { runCatching { google.translate(text, to, from) }.getOrNull() } else null
-            // Malayalam in English letters ("evide pokunnu") is beyond the small translator on the phone.
+            // Malayalam in English letters ("evide pokunnu") is beyond the phone, so Google may help there while it has a key.
+            val big = !roman && packs.bridge(script ?: Lang.En, to) != null
+            val best = known ?: if (!big && online && store.key != null && !prefs.offlineOnly) withTimeoutOrNull(5_000) { runCatching { google.translate(text, to, from) }.getOrNull() } else null
             val own = if (best == null && !roman) withContext(work) { words.translate(text, script ?: Lang.En, to) } else null; val said = best ?: own?.text ?: ""
             val means = if (out && said.isNotBlank()) withContext(work) { back(said) } else null
             _ui.update { if (it.typed.text != text) it else it.copy(typed = it.typed.copy(out = said.ifBlank { "This one needs the internet." }, busy = false, sure = best != null || own?.sure == true, means = means, alone = best == null, failed = said.isBlank())) }
@@ -258,7 +297,10 @@ class Brain(val app: Application) : Does {
     } }
     override fun fix(need: Need) { asks.tryEmit(Ask.Allow(need)) }
     override fun link(url: String) { asks.tryEmit(Ask.Link(url)) }
-    override fun pack(id: String, get: Boolean) { if (get) { if (packs.fits(id)) packs.get(id) else asks.tryEmit(Ask.Tell("There is not enough free space on this phone.")) } else { val busy = _ui.value.phone.packs.firstOrNull { it.id == id }?.progress != null; if (busy) packs.stop(id) else { fresh(); synchronized(ears) { ears.remove(Lang.of(id))?.close() }; synchronized(engines) { engines.keys.filter { id in it && id !in setOf("ml", "en") }.forEach { (engines.remove(it) as? AutoCloseable)?.close() } }; packs.delete(id) } } }
+    override fun pack(id: String, get: Boolean) {
+        if (get) { if (packs.fits(id)) packs.get(id) else asks.tryEmit(Ask.Tell("There is not enough free space on this phone.")) }
+        else if (_ui.value.phone.packs.firstOrNull { it.id == id }?.progress != null) packs.stop(id) else scope.launch(Dispatchers.IO) { packs.delete(id); rest(); fresh() }
+    }
     /** Asked from Google once. After that it comes from memory, because the free limit for these is low. */
     private val samples = java.util.concurrent.ConcurrentHashMap<String, Sound>()
     override fun sample(voice: String) { if (_ui.value.playing == voice) { hush(); return }; saying?.cancel(); _ui.update { it.copy(playing = voice) }; saying = scope.launch {
@@ -281,7 +323,7 @@ class Brain(val app: Application) : Does {
         step(0) { if (!_ui.value.phone.mic) false to "Not allowed yet. Allow it in Phone setup." else { var top = 0; var n = 0; var silenced = false; val m = Mic(audio, { silenced = it }) { f -> n++; for (v in f) top = maxOf(top, kotlin.math.abs(v.toInt())) }; m.open(); delay(1500); m.close(); (n > 20 && top > 3 && !silenced) to if (silenced) "Another app is using it." else if (n > 20 && top > 3) "Works" else "It gives no sound." } }
         step(1) { val d = SpeechDetector(app); val t = System.nanoTime(); var talk = 0; val frames = sample.size / 512; for (i in 0 until frames) if (d.of(sample.copyOfRange(i * 512, i * 512 + 512)) > .5f) talk++; val each = (System.nanoTime() - t) / 1e6 / frames; val t2 = System.nanoTime(); ends.of(sample); val ms = (System.nanoTime() - t2) / 1_000_000; (talk * 2 > frames) to if (talk * 2 > frames) "It hears the voice, and notices the end of a sentence in $ms ms." else "It missed the voice in the recording ($talk of $frames, ${"%.1f".format(Locale.US, each)} ms)." }
         step(2) { val t = System.nanoTime(); val o = words.translate("നാളെ രാവിലെ ഒൻപത് മണിക്ക് വരൂ", Lang.Ml, Lang.En); (o != null && o.text.isNotBlank()) to "“${o?.text}” in ${(System.nanoTime() - t) / 1_000_000} ms" }
-        if (store.key == null || prefs.offlineOnly) { for (i in 3..4) if (phone() == null) set(i, Step.State.Bad, "Needs the Google key or the offline pack.") }
+        if (store.key == null || prefs.offlineOnly) { for (i in 3..4) if (phone() == null) set(i, Step.State.Bad, "Needs the download, see Settings, Translator.") }
         if (pick() != null) {
             step(3) { val theirs = if (prefs.theirs == Lang.Ml) sample else voice.speak(question.getValue(prefs.theirs), prefs.theirs)?.let { resample(it.pcm, it.rate, Live.RATE_IN) } ?: return@step false to "The phone has no ${prefs.theirs.english} voice to test with."; val r = tryOut(theirs, null); if (prefs.aloud) r.voice?.let { play(it); delay(it.pcm.size * 1000L / it.rate + 600) }; (r.said.isNotBlank()) to if (r.said.isBlank()) r.problem else "“${r.said}” ${"%.1f".format(Locale.US, r.ms / 1000f)} s after the last word" }
             step(4) { val mine = voice.speak(question.getValue(prefs.read), prefs.read); if (mine == null) false to "The phone has no ${prefs.read.english} voice to test with." else { val r = tryOut(resample(mine.pcm, mine.rate, Live.RATE_IN), true); (r.voice != null) to if (r.voice == null) r.problem else { play(r.voice!!); "“${r.said}” Voice ready ${"%.1f".format(Locale.US, r.ms / 1000f)} s after the last word" } } }
@@ -298,7 +340,7 @@ class Brain(val app: Application) : Does {
         val r = Tried(); val sound = ArrayList<ShortArray>(); var rate = 24_000; var ended = 0L; val done = MutableStateFlow(false); val k = store.key; var first = 0L
         val side = if (mine == true) Who.Me else Who.Them
         val out: (Interpreter.Out) -> Unit = { e -> when (e) { is Interpreter.Out.Said -> if (e.side == side) { r.said = e.text; if (mine == null) r.ms = maxOf(0, now() - ended).takeIf { ended > 0 } ?: 0 }; is Interpreter.Out.Voice -> if (e.side == side) { if (first == 0L) first = now(); synchronized(sound) { sound += e.pcm; rate = e.rate } }; is Interpreter.Out.Failed -> { r.problem = explain(e.why); done.value = true }; is Interpreter.Out.Done -> done.value = true; else -> {} } }
-        val i: Interpreter = if (k != null && !prefs.offlineOnly) LiveInterpreter(http, "${Live.URL}?key=$k", prefs.both, prefs.voice, scope, ::now, out).also { it.warmUp(); delay(1200) } else PhoneInterpreter(prefs.both, ::ear, words, { t, l -> voice.speak(t, l) }, scope, work, out)
+        val i: Interpreter = if (k != null && !hears) LiveInterpreter(http, "${Live.URL}?key=$k", prefs.both, prefs.voice, scope, ::now, out).also { it.warmUp(); delay(1200) } else PhoneInterpreter(prefs.both, hearing, words::translate, { t, l -> voice.speak(t, l) }, scope, work, { r.problem = it.message ?: "Failed" }, out = out)
         try {
             val near = Near(); val all = ShortArray(Live.RATE_IN * 3 / 10) + pcm
             i.begin(1, null); var n = 0; val from = now(); while (n + 512 <= all.size) { i.audio(1, near.of(all.copyOfRange(n, n + 512))); n += 512; delay(maxOf(0, from + n / 16 - now())) }

@@ -74,34 +74,42 @@ class Mic(private val audio: AudioManager, private val blocked: (Boolean) -> Uni
 }
 
 /**
- * An assistant that speaks, not music. On a Xiaomi with HyperOS 3 everything that counts as media goes through Dolby, and Dolby is stopped, set up and started again
- * at the beginning of every sentence and 0.2 s after it. The phone's own microphone heard a burst of noise there, 4 times out of 4 (29 December 2026). An assistant's voice goes past Dolby.
+ * A voice that tells you something, like the one that says "turn left". It obeys the normal volume slider.
+ *
+ * It was an "assistant" for a day, and that was the crackling: a Xiaomi with HyperOS 3 has a slider of its own for assistants. It stood at 15 of 15, whatever the volume keys said,
+ * and at full power the small loudspeaker broke up in the first quarter of a second of a loud sentence (2 of 2 recordings; at 8 of 15 none of 4; 29 December 2026).
+ * "Media" is not it either: there the phone's own microphone heard a burst of noise at the beginning and the end, 4 times out of 4.
  */
-private fun speech() = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+private fun speech() = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
 /** One way for sound to leave the phone. */
 private class Out(private val rate: Int, to: AudioDeviceInfo?) : Track {
+    private val began = System.nanoTime()
     private val t: AudioTrack = AudioTrack.Builder()
-        .setAudioAttributes(way ?: speech()).apply { if (fast) setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) }
+        .setAudioAttributes(way ?: speech()).apply { if (mode != 0) setPerformanceMode(mode) }
         .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
         .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), rate * 2 * 4 / 10)).build()
     init {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         if (to != null) t.preferredDevice = to                                            // makes Android build the player a second time, so only when it is needed
         if (Build.VERSION.SDK_INT >= 31) t.startThresholdInFrames = rate * 60 / 1000      // begin after 60 ms of sound instead of a full buffer
-        t.play()
+        t.play(); opening = (System.nanoTime() - began) / 1_000_000
     }
     override fun write(pcm: ShortArray, from: Int, n: Int) = t.write(pcm, from, n).also { spy?.invoke(pcm, rate, t.underrunCount) }
     override fun heard() = t.playbackHeadPosition.toLong() and 0xffffffffL
     override val ahead get() = t.bufferSizeInFrames
     /** A Redmi Note 17 Pro needs 215 ms to open the loudspeaker. The first word comes after that. */
     override val wait get() = 260L
+    /** The calm way holds more than the player can see. */
+    override val late get() = if (t.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANT) 60L else 140L
     override fun close() { runCatching { t.pause(); t.flush() }; t.release() }
 }
 
 /** Android's quick way to the loudspeaker, and another kind of sound. Only the test build tries them. */
-@Volatile internal var fast = false
+@Volatile internal var mode = AudioTrack.PERFORMANCE_MODE_NONE
 @Volatile internal var way: AudioAttributes? = null
+/** How long Android took to hand out the loudspeaker the last time, in milliseconds. */
+@Volatile internal var opening = 0L
 
 /** The phone's loudspeaker as the app uses it. */
 internal fun loudspeaker(rate: Int): Track = Out(rate, null)

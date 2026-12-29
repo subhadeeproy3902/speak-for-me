@@ -1,4 +1,6 @@
 // The bridge between the app (Kotlin class `Native`) and the translation engine.
+#include "bridge.h"
+#include "cores.h"
 #include "tiny.h"
 #include <jni.h>
 #include <memory>
@@ -36,4 +38,24 @@ JNIEXPORT void JNICALL F(close)(JNIEnv* e, jobject, jlong h) {
     auto held = (Held*)h; jobject model = held->model, vocab = held->vocab;
     delete held; e->DeleteGlobalRef(model); e->DeleteGlobalRef(vocab);
 }
+
+JNIEXPORT void JNICALL F(fast)(JNIEnv*, jobject, jboolean on) { fast(on); }
+JNIEXPORT jint JNICALL F(cores)(JNIEnv*, jobject) { return fast_cores(); }
+
+static std::vector<int> ints(JNIEnv* e, jintArray a) { std::vector<int> v(e->GetArrayLength(a)); e->GetIntArrayRegion(a, 0, v.size(), v.data()); return v; }
+/** Makes the translator's one file out of the downloaded ones. Empty when it worked, or what went wrong. */
+JNIEXPORT jbyteArray JNICALL F(build)(JNIEnv* e, jobject, jbyteArray recipe, jbyteArray folder, jbyteArray out) {
+    try { return bytes(e, Bridge::build(utf8(e, recipe), utf8(e, folder), utf8(e, out))); } catch (...) { return bytes(e, "out of memory"); }
+}
+JNIEXPORT jlong JNICALL F(openBridge)(JNIEnv* e, jobject, jbyteArray file, jint threads) { try { return (jlong)Bridge::open(utf8(e, file), threads); } catch (...) { return 0; } }
+/** Lines of "score<TAB>number number ...", best first. */
+JNIEXPORT jbyteArray JNICALL F(ask)(JNIEnv* e, jobject, jlong h, jintArray source, jint beam, jint most) {
+    std::string out;
+    try { for (auto& x : ((Bridge*)h)->translate(ints(e, source), beam, most)) { out += std::to_string(x.score) + "\t"; for (int i : x.ids) out += std::to_string(i) + " "; out += "\n"; } } catch (...) {}
+    return bytes(e, out);
+}
+JNIEXPORT jfloat JNICALL F(rate)(JNIEnv* e, jobject, jlong h, jintArray source, jintArray target) { try { return ((Bridge*)h)->score(ints(e, source), ints(e, target)); } catch (...) { return -99; } }
+JNIEXPORT void JNICALL F(touch)(JNIEnv*, jobject, jlong h) { ((Bridge*)h)->touch(); }
+JNIEXPORT void JNICALL F(stop)(JNIEnv*, jobject) { Bridge::stop(); }
+JNIEXPORT void JNICALL F(closeBridge)(JNIEnv*, jobject, jlong h) { delete (Bridge*)h; }
 }

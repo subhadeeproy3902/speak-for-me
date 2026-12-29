@@ -1,61 +1,126 @@
 package io.github.subhadeeproy3902.speakforme
 
 import android.content.Context
-import io.github.subhadeeproy3902.speakforme.core.Fetch
+import android.util.Log
 import io.github.subhadeeproy3902.speakforme.core.Both
+import io.github.subhadeeproy3902.speakforme.core.Fetch
 import io.github.subhadeeproy3902.speakforme.core.Lang
+import io.github.subhadeeproy3902.speakforme.core.Native
 import io.github.subhadeeproy3902.speakforme.ui.Pack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 
-/** The optional downloads for talking without the internet. A stopped download carries on where it was, and every file is checked. */
-class Packs(app: Context, http: OkHttpClient, private val scope: CoroutineScope, private val changed: () -> Unit) {
-    private class Def(val id: String, val title: String, val text: String, val parts: List<Fetch.Part>) { val mb = (parts.sumOf { it.bytes } / 1_000_000).toInt() }
-    private val home = File(app.filesDir, "packs").apply { mkdirs() }
+/**
+ * The downloads that make the phone understand and translate by itself. A stopped download carries on where it was, and every file is checked.
+ * Files that somebody put into the app's folder `packs` with a cable are taken from there, so nobody has to load a gigabyte over a hotspot.
+ */
+class Packs(private val app: Context, http: OkHttpClient, private val scope: CoroutineScope, private val changed: () -> Unit) {
+    /** `bridges`: the translators in it. Each becomes one file that the engine reads directly, and what it was made of is thrown away. */
+    private class Def(val id: String, val title: String, val text: String, val parts: List<Fetch.Part>, val bridges: List<String>) { val bytes = parts.sumOf { it.bytes }; val mb = (bytes / 1_000_000).toInt() }
+    private val home = File(app.filesDir, "packs").apply { mkdirs() }; private val cable = app.getExternalFilesDir(null)?.let { File(it, "packs") }
     private val fetch = Fetch(http)
     private val jobs = HashMap<String, Job>(); private val progress = HashMap<String, Float>(); private val failed = HashSet<String>()
 
-    private companion object {
-        const val HF = "https://huggingface.co"; const val MOZ = "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models"
-        val all = listOf(
-            Def("ml", "Hear Malayalam", "Understands spoken Malayalam.", listOf(Fetch.Part("ml.onnx", "$HF/csndhanasekar/sherpa-onnx-indicconformer-ml-int8/resolve/394e2c20b57eb0db12839ecff00f904a55ea9f47/model.int8.onnx", 137563723, "357382eb9ad4ef45c9269042af953e627ec9ca66a396cad1a2f4ed8562c012a1"))),
-            Def("en", "Hear English", "Understands spoken English.", listOf(Fetch.Part("en.onnx", "$HF/OpenVoiceOS-Model-Exports/nvidia-parakeet-tdt_ctc-110m-onnx/resolve/main/model.int8.onnx", 131651549, "e383a76f912fd687eeef4b7c2b4ffffe3f02dc4913d6bb8d5304e5d950806a84"))),
-            Def("hi", "Hindi", "Understands and writes Hindi.", listOf(
-                Fetch.Part("hi.onnx", "$HF/OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-hi-onnx/resolve/8960b8611af5b8c375d442d52907360176410c8b/model.int8.onnx", 137677313, "c2044177b6d44494fe40be755466845a4c7bd1b5a5d1f6a15b33b2b4ba6011cd"),
-                Fetch.Part("enhi.bin", "$MOZ/en-hi/h1-2025_KoJuCNf_Q42R2Bz6j2jlOQ/exported/model.enhi.intgemm.alphas.bin.gz", 12736263, "72i9hEte0zAjJYaazK9DUw=="), Fetch.Part("enhi.spm", "$MOZ/en-hi/h1-2025_KoJuCNf_Q42R2Bz6j2jlOQ/exported/vocab.enhi.spm.gz", 430026, "fDOKjSWKRQA6R6SVOtuFtQ=="),
-                Fetch.Part("hien.bin", "$MOZ/hi-en/h1-2025_IcUQD-GbSJWB6WV08oDoEw/exported/model.hien.intgemm.alphas.bin.gz", 12752013, "W5+xG0z6sqHkzyl4pgOHjQ=="), Fetch.Part("hien.spm", "$MOZ/hi-en/h1-2025_IcUQD-GbSJWB6WV08oDoEw/exported/vocab.hien.spm.gz", 430096, "Cs7eJVbOwEsYU2/e8ELWJA=="))),
-            Def("bn", "Bengali", "Understands and writes Bengali.", listOf(
-                Fetch.Part("bn.onnx", "$HF/OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-bn-onnx/resolve/main/model.int8.onnx", 137677313, "800f1dd216bc85ebd0ab9b18f35e83d34665b61f24db382683a68616922bf753"),
-                Fetch.Part("enbn.bin", "$MOZ/en-bn/h1-2025_TYlSskC_Sk6lBlfWRetXmg/exported/model.enbn.intgemm.alphas.bin.gz", 12821521, "yibQ7KAUnNBtuGo1QJTFxQ=="), Fetch.Part("enbn.spm", "$MOZ/en-bn/h1-2025_TYlSskC_Sk6lBlfWRetXmg/exported/vocab.enbn.spm.gz", 437373, "ObmG4G9OSw8bsEEskssaLA=="),
-                Fetch.Part("bnen.bin", "$MOZ/bn-en/h1-2025_XcpBlhA1SyOJCH2UzoIMyQ/exported/model.bnen.intgemm.alphas.bin.gz", 12665857, "IWHpj7qbsq1O902Z/cNFhA=="), Fetch.Part("bnen.spm", "$MOZ/bn-en/h1-2025_XcpBlhA1SyOJCH2UzoIMyQ/exported/vocab.bnen.spm.gz", 437571, "P80JXlIiusHKdoxdajJtaQ=="))),
-        )
+    init {
+        scope.launch(Dispatchers.IO) {
+            home.listFiles()?.filter { it.isFile }?.forEach { it.delete() }          // the downloads of version 1.0 are of no use any more
+            for (d in all) if (!done(d) && d.parts.any { p -> cable != null && File(cable, p.name).length() == p.bytes }) get(d.id)
+        }
     }
 
-    fun has(name: String) = File(home, name).takeIf { it.exists() }
-    private fun done(d: Def) = d.parts.all { has(it.name) != null }
+    /** The folder of the part that understands speech. */
+    val hear get() = File(home, "hear").takeIf { done(all[0]) }
+    /** The folder of the translator from one language into another. */
+    fun bridge(from: Lang, to: Lang) = name(from, to).let { n -> File(home, n).takeIf { made(n) } }
+    fun name(from: Lang, to: Lang) = if (to == Lang.En) "indic-en" else if (from == Lang.En) "en-indic" else "indic-indic"
+    /** Can the phone interpret between these two by itself? */
+    fun can(both: Both) = hear != null && bridge(both.mine, both.theirs) != null && bridge(both.theirs, both.mine) != null
+
+    private fun made(bridge: String) = File(home, bridge).let { d -> (listOf(BRIDGE) + SMALL).all { File(d, it).exists() } }
+    private fun done(d: Def) = d.bridges.all(::made) && d.parts.all { p -> d.bridges.any { p.name.startsWith("$it/") } || File(home, p.name).exists() }
     /** Only what makes sense for the two languages. */
-    fun list(both: Both): List<Pack> = synchronized(this) { all.filter { Lang.of(it.id)!! in both || done(it) }.map { Pack(it.id, it.title, it.text, it.mb, done(it), progress[it.id], it.id in failed) } }
+    fun list(both: Both): List<Pack> = synchronized(this) { all.filter { it.id == "hear" || (it.id == "english") == (Lang.En in both) || done(it) }.map { Pack(it.id, it.title, it.text, it.mb, done(it), progress[it.id], it.id in failed) } }
 
     fun get(id: String) { val d = all.first { it.id == id }
         synchronized(this) { if (jobs[id]?.isActive == true) return; failed -= id; progress[id] = 0f
             jobs[id] = scope.launch(Dispatchers.IO) {
-                var bad = false; val all = d.parts.sumOf { it.bytes }.toFloat()
+                val me = coroutineContext[Job]; var bad = false
+                fun mine() = jobs[id] === me
+                fun moved(n: Long) { synchronized(this@Packs) { if (mine()) progress[id] = n / d.bytes.toFloat() }; changed() }
                 try {
                     var before = 0L
-                    for (p in d.parts) { fetch.get(p, File(home, p.name)) { n -> synchronized(this@Packs) { if (jobs[id] === coroutineContext[Job]) progress[id] = (before + n) / all }; changed() }; before += p.bytes }
-                } catch (_: IOException) { bad = true }
-                finally { synchronized(this@Packs) { if (jobs[id] === coroutineContext[Job]) { jobs -= id; progress -= id; if (bad) failed += id } }; changed() }
+                    for (p in d.parts.filter { it.name.substringBefore('/') !in d.bridges }) { load(p) { moved(before + it) }; before += p.bytes }
+                    for (b in d.bridges) {
+                        val parts = d.parts.filter { it.name.startsWith("$b/") }
+                        if (!made(b)) { for (p in parts) { load(p) { moved(before + it) }; before += p.bytes }; ensureActive(); make(b) } else before += parts.sumOf { it.bytes }
+                    }
+                } catch (e: IOException) { bad = true; Log.w("SpeakForMe", "download of $id: ${e.message}") }
+                finally { synchronized(this@Packs) { if (mine()) { jobs -= id; progress -= id; if (bad) failed += id } }; changed() }
             }
         }
         changed()
     }
-    /** Is there room for it, with something to spare? */
-    fun fits(id: String) = all.first { it.id == id }.parts.sumOf { it.bytes } + 200_000_000 < home.usableSpace
+    private suspend fun load(p: Fetch.Part, progress: (Long) -> Unit) {
+        val to = File(home, p.name).also { it.parentFile?.mkdirs() }; val near = cable?.let { File(it, p.name) }
+        if (!to.exists() && near != null && near.length() == p.bytes) { Fetch.loading(to).let { near.copyTo(it, overwrite = true) } }      // its checksum is looked at like that of a download
+        fetch.get(p, to, progress); near?.delete()
+    }
+    /** Makes one file for the engine. It is there completely or not at all. */
+    private fun make(b: String) {
+        val dir = File(home, b); val half = File(dir, "$BRIDGE.part"); half.delete(); Engines.ready()
+        val wrong = Native.build(app.assets.open("bridge/$b.txt").use { it.readBytes() }, dir.path.toByteArray(), half.path.toByteArray()).decodeToString()
+        if (wrong.isNotEmpty() || !half.renameTo(File(dir, BRIDGE))) { half.delete(); throw IOException("making $b: $wrong") }
+        dir.listFiles()?.filter { it.name != BRIDGE && it.name !in SMALL }?.forEach { it.delete() }
+    }
+    /** Is there room for it, with something to spare? While it is being made, a translator takes twice its size. */
+    fun fits(id: String): Boolean { val d = all.first { it.id == id }; val there = d.parts.sumOf { p -> File(home, p.name).let { it.length() + Fetch.loading(it).length() } }; return d.bytes - there + (if (d.bridges.isEmpty()) 0 else 340_000_000L) + 200_000_000 < home.usableSpace }
     fun stop(id: String) { synchronized(this) { jobs.remove(id)?.cancel(); progress -= id }; changed() }
-    fun delete(id: String) { stop(id); all.first { it.id == id }.parts.forEach { File(home, it.name).delete(); Fetch.loading(File(home, it.name)).delete() }; changed() }
+    fun delete(id: String) { stop(id); val d = all.first { it.id == id }; d.parts.map { it.name.substringBefore('/') }.distinct().forEach { File(home, it).deleteRecursively() }; changed() }
+
+    companion object {
+        /** The file the engine reads, and the ones for cutting text into pieces. */
+        const val BRIDGE = "bridge.bin"; val SMALL = listOf("model.SRC", "model.TGT", "dict.SRC.json", "dict.TGT.json")
+        private const val HF = "https://huggingface.co"
+        private fun part(dir: String, from: String, file: String, bytes: Long, sum: String) = Fetch.Part("$dir/$file", "$from/$file", bytes, sum)
+        private val hear = "$HF/SumanthBolle/SraVaani-1.5-sherpa-onnx-int8/resolve/871128932345eabad1e0510a98e61f3cc154f896".let { from -> listOf(
+            part("hear", from, "decoder.int8.onnx", 13785942, "bef88379ff35cc7c886a71c412b10fe8308e86602711cf6c24381b6727015e3e"),
+            part("hear", from, "encoder.int8.onnx", 476457212, "84ab83dda5fc5ac999635ce9655df38df524b65bd30e594de03e34123943ff6f"),
+            part("hear", from, "joiner.int8.onnx", 11630107, "9ca7d313aff1c9e6c35b441ee71e0ecd9d8ca5b204c7dc5f25cb959de111c63f"),
+            part("hear", from, "tokens.txt", 294083, "c7ec5663275afc974ef21cc412c46e6210befdb42b2a5b54df9fd895451be1a6")) }
+        private val indicIndic = "$HF/hari31416/indictrans2-indic-indic-dist-320M-ONNX-int8/resolve/b04956dee2f2a3e06e44bf09f8d654a6b81af99a".let { from -> listOf(
+            part("indic-indic", from, "decoder_shared.onnx.data", 203048944, "5b35423deb71577d1bb95d7abb702042bdf5724846e8b21a8cb9f6757c54dfd7"),
+            part("indic-indic", from, "dict.SRC.json", 3391208, "3d3b180702520742dec423a5a7f7b4e3dad399d69e40ca7df294a1567884bed5"),
+            part("indic-indic", from, "dict.TGT.json", 3390440, "f7817850c9e4b99c59fad57d0611c7720f1921f215e6f247cf25d52eff7f1146"),
+            part("indic-indic", from, "encoder_model.onnx", 831435, "0b965dfef8d5ba16603a9fbcc9d326acf6438e2768c52f6816004d9956e15810"),
+            part("indic-indic", from, "encoder_model.onnx.data", 120068096, "914b82d0a08240d8cc133034a0958733ffc4d98b13a69111029ed8a85a9c159b"),
+            part("indic-indic", from, "model.SRC", 3256903, "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4"),
+            part("indic-indic", from, "model.TGT", 3256903, "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4")) }
+        private val indicEn = "$HF/hari31416/indictrans2-indic-en-dist-200M-ONNX-int8/resolve/a7ecdc0ba73148c6e1d051ca372332471d8aff4f".let { from -> listOf(
+            part("indic-en", from, "decoder_shared.onnx.data", 110052040, "abe939ce4d60bcbb9744790640188686c8af084083eb50d63bdbb7266a325d9a"),
+            part("indic-en", from, "dict.SRC.json", 3391208, "3d3b180702520742dec423a5a7f7b4e3dad399d69e40ca7df294a1567884bed5"),
+            part("indic-en", from, "dict.TGT.json", 644755, "13c3a162fe655dbe99c790a413675c5d0634cd771fadcefe8d407676a7d1a311"),
+            part("indic-en", from, "encoder_model.onnx", 831436, "79dd1c3d9f90f8bbd48effcc2d150616ac3a97525c8081481f14cd5095567ca6"),
+            part("indic-en", from, "encoder_model.onnx.data", 120068096, "6c402df00dfc45a69607e0231e1e5fd884508b19ca664836c94dd61bfa1ba137"),
+            part("indic-en", from, "model.SRC", 3256903, "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4"),
+            part("indic-en", from, "model.TGT", 759425, "3cedc5cbcc740369b76201942a0f096fec7287fee039b55bdb956f301235b914")) }
+        private val enIndic = "$HF/hari31416/indictrans2-en-indic-dist-200M-ONNX-int8/resolve/1eaa43a3fb76f382f1b22c76e56f6ab4926ad68b".let { from -> listOf(
+            part("en-indic", from, "decoder_shared.onnx.data", 203048944, "902314746ac629ae2ff584709c03eecdb0b3f7be4fb70ce0ff1bfbe66f14e574"),
+            part("en-indic", from, "dict.SRC.json", 645314, "c6f65113581422c8777991d3770123c63447fe63dc5f3e8f4187eeff7553a689"),
+            part("en-indic", from, "dict.TGT.json", 3390440, "f7817850c9e4b99c59fad57d0611c7720f1921f215e6f247cf25d52eff7f1146"),
+            part("en-indic", from, "encoder_model.onnx", 831399, "87c3d6c6fbc48d9d7081927f3bd59915d5443a06cb63460e0d3705bae74de5a9"),
+            part("en-indic", from, "encoder_model.onnx.data", 73791488, "71a4d119514411a3cb3f9d76d2d88d5c4eac7c8e907397d62d5b29e2468a0c16"),
+            part("en-indic", from, "model.SRC", 759425, "3cedc5cbcc740369b76201942a0f096fec7287fee039b55bdb956f301235b914"),
+            part("en-indic", from, "model.TGT", 3256903, "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4")) }
+        private val all = listOf(
+            Def("hear", "Hearing", "Understands Malayalam, Bengali, Hindi and English.", hear, emptyList()),
+            Def("indic", "Malayalam, Bengali, Hindi", "Translates between them.", indicIndic, listOf("indic-indic")),
+            Def("english", "English", "Translates to and from English.", indicEn + enIndic, listOf("indic-en", "en-indic")),
+        )
+    }
 }

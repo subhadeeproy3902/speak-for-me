@@ -31,7 +31,7 @@ val talkEn = listOf(
     them(3, "നൂറ്റി ഇരുപത് രൂപ ആകും. ഇപ്പോൾ നല്ല ട്രാഫിക് ആണ്.", "It will be 120 rupees. There is a lot of traffic now."),
 )
 fun packs(done: Boolean = false, loading: Boolean = false) = listOf(
-    Pack("ml", "Hear Malayalam", "Understands spoken Malayalam.", 138, done, if (loading) .42f else null), Pack("en", "Hear English", "Understands spoken English.", 132, done),
+    Pack("hear", "Hearing", "Understands Malayalam, Bengali, Hindi and English.", 502, done, if (loading) .42f else null), Pack("indic", "Malayalam, Bengali, Hindi", "Translates between them.", 337, done), Pack("english", "English", "Translates to and from English.", 524, done),
 )
 private val phone = Phone(packs = packs())
 private val on = TalkState(Phase.Listening, talkEn)
@@ -66,7 +66,8 @@ val shots = listOf(
     Shot("18-test", Place.Check, Ui(phone = phone, steps = listOf(Step("Microphone", "Works", Step.State.Good), Step("Noticing speech", "It hears the voice, and notices the end of a sentence in 60 ms.", Step.State.Good), Step("Translating on the phone", "“Come at 9 am tomorrow” in 41 ms", Step.State.Good), Step("They speak, you read", "", Step.State.Run), Step("You speak, the phone answers", "", Step.State.Wait), Step("Malayalam voice on the phone", "", Step.State.Wait)))),
     Shot("19-dark", Place.Talk, Ui(on, phone = phone), dark = true),
     Shot("20-no-internet", Place.Talk, Ui(on.copy(trouble = Trouble.NoInternet, lines = talkEn.take(2)), phone = phone)),
-    Shot("21-not-sure", Place.Talk, Ui(on.copy(lines = talkEn.take(1) + me(2, "The blue gate next to the temple", "അമ്പലത്തിനടുത്തുള്ള നീല ഗേറ്റ്", "The gate near the temple", Voice.Unsure, false)), phone = phone)),
+    Shot("21-not-sure", Place.Talk, Ui(on.copy(lines = talkEn.take(1) + me(2, "The blue gate next to the temple", "അമ്പലത്തിനടുത്തുള്ള നീല ഗേറ്റ്", "The gate near the temple", Voice.Said, false)), phone = phone)),
+    Shot("22-loud-place", Place.Talk, Ui(on.copy(drowned = true), phone = phone)),
     Shot("x-small-phone", Place.Talk, Ui(on, phone = phone), w = 360, h = 640, text = 1.3f),
     Shot("x-small-type", Place.Settings, Ui(phone = phone), w = 360, h = 640, text = 1.3f),
 )

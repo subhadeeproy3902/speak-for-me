@@ -60,7 +60,9 @@ class Probe : BroadcastReceiver() {
         "type" -> say(type(b, a))
         "stress" -> stress(b, a.toIntOrNull() ?: 30)
         // sound settings: cushion=900 still=380 (milliseconds, see Player)
-        "tune" -> { for (x in a.split(' ')) { val v = x.substringAfter('=').toIntOrNull() ?: continue; when (x.substringBefore('=')) { "cushion" -> Player.cushion = v; "still" -> Player.still = v; "hiss" -> Player.hiss = v; "talk" -> Near.talk = v.toDouble(); "quiet" -> Near.quiet = v.toDouble(); "most" -> Near.most = v.toDouble(); "source" -> Mic.source = v; "ending" -> Live.ending = v; "both" -> Live.naming = v == 1 } }; say("cushion=${Player.cushion} still=${Player.still} holes so far=${Player.holes} near: talk=${Near.talk} quiet=${Near.quiet} most=${Near.most} source=${Mic.source}") }
+        "tune" -> { for (x in a.split(' ')) { val v = x.substringAfter('=').toIntOrNull() ?: continue; when (x.substringBefore('=')) { "cushion" -> Player.cushion = v; "still" -> Player.still = v; "hiss" -> Player.hiss = v; "talk" -> Near.talk = v.toDouble(); "quiet" -> Near.quiet = v.toDouble(); "most" -> Near.most = v.toDouble(); "source" -> Mic.source = v; "ending" -> Live.ending = v; "both" -> Live.naming = v == 1; "ahead" -> io.github.subhadeeproy3902.speakforme.core.PhoneInterpreter.ahead = v
+            "path" -> way = if (v == 1) android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANT).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build() else null; "deep" -> Player.deep = v == 1
+            "ears" -> { Engines.ears = v; b.again() }; "movers" -> { Engines.movers = v; b.again() } } }; say("cushion=${Player.cushion} still=${Player.still} holes so far=${Player.holes} near: talk=${Near.talk} quiet=${Near.quiet} most=${Near.most} source=${Mic.source}") }
         "mics" -> mics(c, a.toIntOrNull() ?: 5)
         "ab" -> ab(c, a)
         "ways" -> ways(c, b, a)
@@ -78,6 +80,7 @@ class Probe : BroadcastReceiver() {
         "clear" -> b.clearTalk()
         "feed" -> feed(c, b, a)
         "photo" -> photo(b)
+        "engine" -> engine(c, a)
         "voices" -> { val v = PhoneVoice(c); for (l in Lang.entries) say("$l: ${v.all(l).joinToString { (x, hz) -> "${x.name} $hz Hz quality ${x.quality}" }.ifEmpty { "none" }}, takes ${pitch(v.speak(hello.getValue(l), l) ?: Sound(ShortArray(0), 16000))} Hz") }
         "make" -> make(c, a)
         "talk" -> talk(b, a.substringBefore(' ').toIntOrNull() ?: 120, a.substringAfter(' ', "").ifBlank { null })
@@ -140,7 +143,7 @@ class Probe : BroadcastReceiver() {
         val vad = SpeechDetector(c); val dice = java.util.Random(1); fun quiet() = ShortArray(512) { (dice.nextInt(17) - 8).toShort() }
         var slow = 0L; var sum = 0L; var count = 0; var next = now()
         suspend fun put(f: ShortArray): Float { val t = System.nanoTime(); val p = vad.of(f); val d = System.nanoTime() - t; slow = maxOf(slow, d); sum += d; count++; b.talk.frame(f, p); next += 32; delay(maxOf(0, next - now())); return p }
-        val watch = Watch(::say, File(c.getExternalFilesDir(null), "feed.trace")); Live.trace = watch; val usual = Live.linger; spy = watch::played; var softer = 1f; var near: Near? = null; var ear: Ear? = null; val rx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
+        val watch = Watch(::say, File(c.getExternalFilesDir(null), "feed.trace")); Live.trace = watch; val usual = Live.linger; spy = watch::played; b.clock = { watch.note(it) }; var softer = 1f; var near: Near? = null; var ear: Ear? = null; val rx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
         b.talk.start(); repeat(30) { put(quiet()) }
         for (name in names.split(' ')) {
             if (name.startsWith("linger=")) { Live.linger = name.substringAfter('=').toLong(); continue }
@@ -158,8 +161,24 @@ class Probe : BroadcastReceiver() {
             for (l in b.talk.state.value.lines.drop(at)) say("$name ${l.who}: “${l.heard}” => “${l.said}” means=“${l.means}” waited=${l.waited} voice=${l.voice} live=${l.live}")
             say("$name (${pcm.size / 16} ms long): first translated words $words ms after the start, last change of the text ${if (settled > 0) settled - last else "never"} ms after the last word, voice ${if (spoke > 0) "$spoke ms after the last word" else "silent"}, trouble=${b.talk.state.value.trouble}")
         }
-        ear?.close(); Live.trace = null; Live.linger = usual; spy = null; watch.sum(); say("really received ${(android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()) - rx) / 1000} kB, voices ran dry ${Player.holes} times, loudspeaker switched on ${Player.opened} times")
+        ear?.close(); Live.trace = null; Live.linger = usual; spy = null; b.clock = null; watch.sum(); say("really received ${(android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()) - rx) / 1000} kB, voices ran dry ${Player.holes} times, loudspeaker switched on ${Player.opened} times, the last time in $opening ms")
         say("listening for speech takes ${sum / count / 1000} µs of every 32 ms, at most ${slow / 1000} µs"); if (!b.listening) b.talk.pause()
+    }
+
+    /** The engine without the internet, on this phone: how long it takes, how much memory. "ear=4 plan=1 w1 m2 ..." with the models in the app's own folder `packs`, sounds in `feed`. */
+    private fun engine(c: Context, a: String) {
+        val home = File(c.filesDir, "packs"); val w = a.split(' ').filter { it.isNotEmpty() }; fun n(k: String, d: Int) = w.firstOrNull { it.startsWith("$k=") }?.substringAfter('=')?.toInt() ?: d
+        fun memory(): String { val m = android.os.Debug.MemoryInfo(); android.os.Debug.getMemoryInfo(m); val r = Runtime.getRuntime(); return "memory ${m.totalPss / 1024} MB (its own ${m.totalPrivateDirty / 1024}, Java ${(r.totalMemory() - r.freeMemory()) shr 20} of ${r.maxMemory() shr 20})" }
+        say("before: ${memory()}"); var t = SystemClock.elapsedRealtime(); val ear = AllEar(File(home, "hear"), n("ear", 4), if (n("plan", 1) == 1) plan(c) else null); say("ear ready after ${SystemClock.elapsedRealtime() - t} ms, ${memory()}")
+        val b = c.brain; val all = io.github.subhadeeproy3902.speakforme.core.Lang.entries
+        try {
+            repeat(n("times", 1)) { for (f in w.filter { '=' !in it }) {
+                val pcm = Google.wav(File(c.getExternalFilesDir(null), "$f.wav").readBytes()).pcm; t = SystemClock.elapsedRealtime(); val h = ear.hear(pcm, all.toSet()); say("$f ${pcm.size / 16} ms of sound: heard after ${SystemClock.elapsedRealtime() - t} ms (${ear.took}), trust ${h.trust}: ${h.text}")
+                val from = io.github.subhadeeproy3902.speakforme.core.Lang.ofScript(h.text) ?: continue
+                for (to in all.filter { it != from }) { t = SystemClock.elapsedRealtime(); val o = b.inWords(h.text, from, to); say("   $to after ${SystemClock.elapsedRealtime() - t} ms: ${o?.text} ${if (o?.sure == true) "" else "(not sure)"}") }
+            } }
+            say(memory())
+        } finally { ear.close() }
     }
 
     /** The app really listens, as in a conversation, and says the same words in different ways. The phone's microphone, turned up, and the laptop's hear what comes out. "ways <voice>.pcm-name,... <way>,..." */
@@ -172,10 +191,10 @@ class Probe : BroadcastReceiver() {
         withContext(Dispatchers.Main) { b.listen(true) }; delay(1_500); val ear = Ear(File(dir, "ways-mic.pcm"), android.media.MediaRecorder.AudioSource.MIC, alone = true); val zero = now(); delay(1_500)
         for (w in a.substringAfter(' ').split(',')) for ((i, v) in voices.withIndex()) {
             way = when (w) { "media" -> kind(android.media.AudioAttributes.USAGE_MEDIA, android.media.AudioAttributes.CONTENT_TYPE_SPEECH); "music" -> kind(android.media.AudioAttributes.USAGE_MEDIA, android.media.AudioAttributes.CONTENT_TYPE_MUSIC); "helper" -> kind(android.media.AudioAttributes.USAGE_ASSISTANT, android.media.AudioAttributes.CONTENT_TYPE_SPEECH); "guide" -> kind(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, android.media.AudioAttributes.CONTENT_TYPE_SPEECH); "game" -> kind(android.media.AudioAttributes.USAGE_GAME, android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION); else -> null }
-            fast = w == "game" || w == "fast"; val x = if (w == "soft") ShortArray(v.size) { (v[it] * .35f).toInt().toShort() } else v
+            mode = if (w == "game" || w == "fast") android.media.AudioTrack.PERFORMANCE_MODE_LOW_LATENCY else 0; val x = if (w == "soft") ShortArray(v.size) { (v[it] * .35f).toInt().toShort() } else v
             delay(3_600); say("WAY $w voice $i at ${now() - zero}"); b.play(Sound(x, 24_000)); delay(v.size / 24L + 900)
         }
-        way = null; fast = false; delay(500); ear.close(); withContext(Dispatchers.Main) { b.listen(false) }; say("volume ${m.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)} of ${m.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)}")
+        way = null; mode = 0; delay(500); ear.close(); withContext(Dispatchers.Main) { b.listen(false) }; say("volume ${m.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)} of ${m.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)}")
     }
 
     /** The phone's own unprocessed microphone hears what really comes out of the loudspeaker, while another one is open as in a conversation. */
@@ -341,7 +360,7 @@ class Probe : BroadcastReceiver() {
             delay(15)
         }
         play?.cancel(); if (file != null) b.talk.pause(); b.sure = null; sure.toString().chunked(800).forEach { say("SURE $it") }
-        b.tap = null; synchronized(sound) { sound.close() }; withContext(Dispatchers.Main) { b.listen(false) }; delay(300); Live.trace = null; spy = null; watch.sum(); say("voices ran dry ${Player.holes} times, loudspeaker switched on ${Player.opened} times"); say("DATA ${(b.bytes - bytes) / 1000} kB in ${(now() - zero) / 1000} s"); say("LOUD $first $last ${loud.length}"); loud.toString().chunked(800).forEach { say("LOUD $it") }
+        b.tap = null; synchronized(sound) { sound.close() }; withContext(Dispatchers.Main) { b.listen(false) }; delay(300); Live.trace = null; spy = null; watch.sum(); say("voices ran dry ${Player.holes} times, loudspeaker switched on ${Player.opened} times, the last time in $opening ms"); say("DATA ${(b.bytes - bytes) / 1000} kB in ${(now() - zero) / 1000} s"); say("LOUD $first $last ${loud.length}"); loud.toString().chunked(800).forEach { say("LOUD $it") }
     }
 
     /** Draws a small Malayalam notice and lets the app read it like a photo. */

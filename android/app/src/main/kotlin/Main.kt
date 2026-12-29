@@ -59,7 +59,7 @@ class Main : ComponentActivity() {
     private val choose = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) load(it) }
 
     override fun onCreate(state: Bundle?) {
-        super.onCreate(state); enableEdgeToEdge(); val b = brain
+        super.onCreate(state); enableEdgeToEdge(); volumeControlStream = android.media.AudioManager.STREAM_MUSIC; val b = brain      // the volume keys always mean the voice
         if (state == null && !b.ui.value.let { it.history.isNotEmpty() } && !b.hasWayToTranslate) nav.go(Place.Setup)
         setContent {
             val ui by b.ui.collectAsStateWithLifecycle(); val dark = when (ui.prefs.shade) { Shade.Phone -> isSystemInDarkTheme(); Shade.Dark -> true; Shade.Light -> false }; val here = nav.here

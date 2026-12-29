@@ -35,27 +35,28 @@ Made for living in a place whose language you do not speak: the landlord, the bu
 ## What it does
 
 - **Nobody has to press anything.** It hears by the language who is speaking, waits until the sentence is over, and says it in the other language.
-- **Quick.** On the test phone the voice starts about 1 to 2 seconds after the last word.
+- **It works on the phone itself, without limits.** After one download, hearing, translating and speaking need no internet, no key and no account, and nothing you say leaves the phone.
+- **Quick.** On the test phone the voice starts about 0.6 to 1.6 seconds after the last word.
 - **A voice that does not break.** The phone makes it itself, in one piece, with an Indian voice for each language: a woman's, when the phone has one. Google's voices from Kerala, Bengal and so on can be chosen in the settings.
 - **You can check what was said for you:** the words, how Malayalam sounds in English letters, and what it means when translated back.
 - **Prices stand out,** so you do not miss the important number.
-- **For noisy places:** hold the button while you speak, and only you are heard.
+- **For noisy places:** it follows the voice closest to the phone, and tells you when it is too loud to understand anybody. Hold the button while you speak, and only you are heard.
 - **Also:** type, translate a photo of a sign or menu, ready phrases, big letters to hold up, translations on top of other apps, a switch in the quick settings, dark mode.
-- **Without the internet:** phrases, and typing between English and Malayalam, work at once. Talking offline needs a download of 130 to 165 MB per language.
+- **Before the download:** phrases, and typing between English and Malayalam, work at once.
 
 No ads, no account, no tracking, no server in between.
 
 ## Start in three steps
 
 1. **Install.** Open [the latest release](https://github.com/subhadeeproy3902/speak-for-me/releases/latest) on your phone, download the `.apk` file and open it. Android asks once whether your browser may install apps. You need Android 11 or newer on a 64-bit phone.
-2. **Add your own free Google key.** The app opens [Google AI Studio](https://aistudio.google.com/apikey) for you. Tap "Create API key", copy it, and paste it into the app. You do this once.
+2. **Get the translator.** In Settings, "Translator", tap Get. Hearing (502 MB) and Malayalam, Bengali, Hindi (337 MB) are enough for those three. English is another 525 MB. Use Wi-Fi. You do this once.
 3. **Pick the two languages at the top and press Start listening.** Left is what the other person speaks, right (yellow) is what you speak.
 
 <details>
-<summary><b>Why do I need my own key?</b></summary>
+<summary><b>I do not want to download that much</b></summary>
 <br>
 
-The translation comes from Google's live translation model, and every key has a free limit. With your own key the limit is yours alone, and your words go straight from your phone to Google, not through somebody else's server. The key is stored encrypted on your phone and is sent only to Google.
+Then the app can use Google's live translation instead, with your own free key: "Google key" in Settings. Every key has a limit, and in a longer conversation it is reached quickly. The key is stored encrypted on your phone and is sent only to Google. Reading photos needs it too.
 
 </details>
 
@@ -63,8 +64,8 @@ The translation comes from Google's live translation model, and every key has a 
 <summary><b>Before you use it</b></summary>
 <br>
 
-- With a free key, Google may use what is said to improve its products, and people there may read it. **For the bank, the hospital or anything private, switch on "Never use the internet" in Settings.**
-- Google's [terms](https://ai.google.dev/gemini-api/terms) ask for users to be 18 or older, and for a paid key in the European Economic Area, Switzerland and the United Kingdom.
+- With the download, what is said stays on the phone. With a free Google key instead, Google may use it to improve its products, and people there may read it. **For the bank, the hospital or anything private, switch on "Never use the internet" in Settings.**
+- For the key, Google's [terms](https://ai.google.dev/gemini-api/terms) ask for users to be 18 or older, and for a paid key in the European Economic Area, Switzerland and the United Kingdom.
 - Tell the other person that a phone is translating.
 - It makes mistakes. For anything medical, legal or about a lot of money, let a person confirm.
 
@@ -72,29 +73,28 @@ The translation comes from Google's live translation model, and every key has a 
 
 ## What it cannot do well yet
 
-- **Google mishears** now and then: amounts of money, and short Bengali sentences next to Malayalam. When no translation comes back, the app asks you to say it once more.
+- **It makes mistakes.** 138 everyday sentences are checked at every change and all come out right, but the rules were made with their help. Of 60 sentences it had never seen, 8 came out wrong (29 December 2026, judged by the author, not by native speakers). Those kinds were repaired since.
 - **"কাল" and "कल"** mean both tomorrow and yesterday, and sometimes the wrong one is chosen. Say the day.
 - **Tested on one phone only,** a Redmi with Android 16. Reports from other phones are very welcome.
-- **Crowds** are tested with mixed recordings, not yet in a real market.
-- **A whole conversation without the internet** is not tested on a phone yet.
-- It uses roughly 0.5 to 1 MB of mobile data per sentence.
+- **Crowds** are tested with mixed recordings, not yet in a real market. Voices 15 dB quieter than the speaker do little harm. At 8 dB, about as loud as a full market around you, almost half of the letters are wrong: hold the phone close to whoever is speaking.
+- **It needs memory:** about 1 GB while it listens. A phone with 6 GB or more is a good idea.
+- **A hot phone is slower.** Above 40 °C the answer can take two to three times as long.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  mic[Microphone] --> vad[Is somebody speaking?<br/>Silero VAD]
-  vad --> a[Google: into your language]
-  vad --> b[Google: into their language]
-  a --> who{Who was it?}
-  b --> who
+  mic[Microphone] --> vad[Is somebody speaking,<br/>and how close?<br/>Silero VAD]
+  vad --> hear[What was said, in which language?<br/>SraVaani 1.5]
   vad --> turn[Is the sentence over?<br/>Smart Turn]
-  who --> own[The phone's own voice<br/>says Google's words]
-  own --> say[Say it out loud]
+  hear --> move[Into the other language<br/>IndicTrans2]
+  move --> say[Say it out loud<br/>the phone's own voice]
   turn --> say
 ```
 
-Every sentence goes to Google twice, once into each language. As soon as it is clear who is speaking, the line that is not needed is closed. Google translates, and the phone's own voice says it: Google's words are right, but its live voice sometimes freezes for a moment, and that sounds like a crackle inside a word. Google's voices can still be chosen in the settings. Then the app cuts the frozen bits out.
+At every short pause the phone already works out what was said and what it means. When the sentence is over, the translation is usually finished, and only the voice is missing. All of it runs on the phone.
+
+Without the download, Google's live model does the two middle steps, and the phone's own voice says the words.
 
 The whole story, with everything that broke and why, is in [the developer guide](android/README.md). How it looks and why: [DESIGN.md](DESIGN.md).
 
@@ -112,7 +112,7 @@ The whole story, with everything that broke and why, is in [the developer guide]
 git clone https://github.com/subhadeeproy3902/speak-for-me
 cd speak-for-me/android
 ./gradlew :app:assembleRelease                 # app/build/outputs/apk/release/app-release.apk
-./gradlew :core:test :shots:test               # more than 120 tests
+./gradlew :core:test :shots:test               # more than 150 tests
 ```
 
 You need JDK 21 and the Android SDK. No key and no secret is needed to build. An app you built yourself cannot update the released one, because it is signed differently.

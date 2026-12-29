@@ -73,38 +73,20 @@ class TurnPicture {
     }
 }
 
-/** Turns a sentence into the picture the speech recognisers read (NVIDIA NeMo's recipe: 80 bands, one column every 10 ms). */
-class SpeechPicture {
-    private val fft = Fft(512); private val mel = Mel(512, 80); private val hann = DoubleArray(512) { val i = it - 56; if (i in 0 until 400) .5 - .5 * cos(2 * PI * i / 399) else 0.0 }
+/** Turns a sentence into the picture the speech recognisers read (NVIDIA NeMo's recipe, one column every 10 ms). */
+class SpeechPicture(val bands: Int = 80) {
+    private val fft = Fft(512); private val mel = Mel(512, bands); private val hann = DoubleArray(512) { val i = it - 56; if (i in 0 until 400) .5 - .5 * cos(2 * PI * i / 399) else 0.0 }
     /** Bands one after the other, each with `columns(pcm.size)` numbers. */
     fun of(pcm: ShortArray): FloatArray {
         val n = pcm.size; val x = DoubleArray(n) { (pcm[it] - if (it > 0) .97 * pcm[it - 1] else 0.0) / 32768.0 }
-        val frames = columns(n); val out = FloatArray(80 * frames)
+        val frames = columns(n); val out = FloatArray(bands * frames)
         val a = DoubleArray(512); val b = DoubleArray(512); val pa = DoubleArray(257); val pb = DoubleArray(257); val guard = 1.0 / (1 shl 24)
         fun cut(t: Int, w: DoubleArray) { for (i in 0 until 512) { val j = t * 160 - 256 + i; w[i] = if (j in 0 until n) x[j] * hann[i] else 0.0 } }
-        var t = 0; while (t < frames) { cut(t, a); if (t + 1 < frames) cut(t + 1, b); fft.power(a, b, pa, pb); for (m in 0 until 80) { out[m * frames + t] = ln(mel.of(pa, m) + guard).toFloat(); if (t + 1 < frames) out[m * frames + t + 1] = ln(mel.of(pb, m) + guard).toFloat() }; t += 2 }
-        for (m in 0 until 80) { var s = 0.0; for (i in 0 until frames) s += out[m * frames + i]; val mean = s / frames; var v = 0.0; for (i in 0 until frames) v += (out[m * frames + i] - mean).let { it * it }; val sd = sqrt(v / max(1, frames - 1)) + 1e-5; for (i in 0 until frames) out[m * frames + i] = ((out[m * frames + i] - mean) / sd).toFloat() }
+        var t = 0; while (t < frames) { cut(t, a); if (t + 1 < frames) cut(t + 1, b); fft.power(a, b, pa, pb); for (m in 0 until bands) { out[m * frames + t] = ln(mel.of(pa, m) + guard).toFloat(); if (t + 1 < frames) out[m * frames + t + 1] = ln(mel.of(pb, m) + guard).toFloat() }; t += 2 }
+        for (m in 0 until bands) { var s = 0.0; for (i in 0 until frames) s += out[m * frames + i]; val mean = s / frames; var v = 0.0; for (i in 0 until frames) v += (out[m * frames + i] - mean).let { it * it }; val sd = sqrt(v / max(1, frames - 1)) + 1e-5; for (i in 0 until frames) out[m * frames + i] = ((out[m * frames + i] - mean) / sd).toFloat() }
         return out
     }
     companion object { fun columns(samples: Int) = max(1, samples / 160) }
-}
-
-/** What a recogniser made of a sentence, and how certain it was of the letters (0 to 1). */
-data class Understood(val text: String, val trust: Float)
-
-/** Reads the letters out of a recogniser's answer: the likeliest piece per step, repeats and blanks removed. */
-class Letters(lines: List<String>) {
-    private val pieces = HashMap<Int, String>().also { m -> for (l in lines) { val i = l.lastIndexOf(' '); if (i > 0) l.substring(i + 1).trim().toIntOrNull()?.let { id -> m[id] = l.substring(0, i) } } }
-    private val blank = pieces.entries.firstOrNull { it.value == "<blk>" || it.value == "<blank>" }?.key ?: (pieces.keys.max() + 1)
-    fun read(logits: FloatArray, steps: Int, size: Int): Understood {
-        val b = StringBuilder(); var last = -1; var sure = 0.0; var n = 0
-        for (t in 0 until steps) {
-            var top = 0; for (k in 1 until size) if (logits[t * size + k] > logits[t * size + top]) top = k
-            if (top != blank) { if (top != last) { b.append(pieces[top]?.takeIf { it != "<unk>" } ?: ""); }; sure += exp(min(0f, logits[t * size + top]).toDouble()); n++ }
-            last = top
-        }
-        return Understood(b.toString().replace('▁', ' ').trim(), if (n == 0) 0f else (sure / n).toFloat())
-    }
 }
 
 /** Changes the speed of sound data, for example 24000 to 16000 samples a second. */
@@ -185,14 +167,18 @@ class Near {
  */
 class Front {
     private val last = DoubleArray(3); private var n = 0; private var place = 60.0; private var top = 0.0; private var now = 0.0
-    fun begin() { top = now }
+    private var peak = 0.0
+    fun begin() { top = now; peak = now }
+    /** The people around are nearly as loud as the speaker. Half of the letters are then wrong, and no filter helps (measured with four), only holding the phone closer.
+     *  In a quiet room the speaker is 40 dB above the place, in a canteen 22 to 28, in a market where only the speaker next to you can be understood 9 to 19. */
+    val drowned get() = peak - place < CLOSE
     /** 32 ms of sound, how sure the detector is that it is speech, and whether somebody is in the middle of a sentence. */
     fun of(f: ShortArray, sure: Float, talking: Boolean): Boolean {
         var sum = 0.0; for (v in f) sum += v * v.toDouble(); last[n % 3] = 10 * log10(sum / max(1, f.size) + 1); n++
         now = last.take(min(n, 3)).average(); place = min(now, place + .08)                  // everybody stops between words, and then the place itself can be heard. It rises by 2.5 dB a second
         val yes = now >= place + ABOVE && (!talking || now >= top - BELOW)
-        top -= .064; if (sure > .5f) top = max(top, now)
+        top -= .064; if (sure > .5f) top = max(top, now); if (yes && talking) peak = max(peak, now)
         return yes
     }
-    companion object { const val ABOVE = 7.0; const val BELOW = 14.0 }
+    companion object { const val ABOVE = 7.0; const val BELOW = 14.0; const val CLOSE = 20.0 }
 }
