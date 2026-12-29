@@ -86,6 +86,12 @@ object Live {
     }
     const val END = """{"realtimeInput":{"audioStreamEnd":true}}"""
 
+    /** What Google said, word for word, the last time it refused or hung up. "Quota" can also mean that its servers are full, so the screen must not claim more than this says. */
+    @Volatile var complaint = ""; private set
+    private val opened = ArrayDeque<Long>()
+    /** Connections asked for in the last minute, by both lines together. */
+    @Synchronized internal fun opens(at: Long, one: Boolean = false): Int { if (one) opened += at; while (opened.isNotEmpty() && at - opened.first() > 60_000) opened.removeFirst(); return opened.size }
+    internal fun complain(code: Int, http: Int, reason: String) { complaint = "$code $http " + reason.replace(Regex("AIza[\\w-]+|key=[^&\\s\"]+"), "(key)").replace(Regex("\\s+"), " ").take(300) }
     fun trouble(text: String, http: Int = 0): Trouble? {
         val t = text.lowercase()
         return when {
@@ -126,6 +132,9 @@ class LiveSession(
     private var used = 0L                        // the last time somebody needed this line
     private var fed = false                      // sound went over this connection, so Google sends sound back without a break
     private var alive = 0L                       // when Google last sent anything over this connection, or when it first got sound
+    private var answered = false                 // Google has begun to answer on this connection. Before that a long silence is only slow: on 29 December 2026 it needed 3 seconds, was hung up on, and needed 7 more on the new line
+    private var dead = 0                         // lines given up one after the other, without an answer in between
+    private var pause = 1_000L; private var refused = -60_000L      // after "quota": longer every time within a minute, also when a line in between was accepted for a moment. Knocking again at once only gets the next refusal
     private val queue = ArrayDeque<String>()
     private val chunk = ShortArray(1536)         // 96 ms, close to the 100 ms Google asks for
     private var filled = 0
@@ -185,8 +194,8 @@ class LiveSession(
                 delay(200)
                 // While it gets sound, Google sends some back several times a second, silence too. None for this long: the network has swallowed the line, although nobody says so.
                 // `wanted` is asked outside of the lock: it waits for the interpreter, and the interpreter may be waiting for this line.
-                val dead = if (!wanted()) 0 else synchronized(this@LiveSession) { if (ready && fed && now() - alive > 3_000) { last = now(); socket?.cancel(); line } else 0 }
-                if (dead > 0) dropped(dead, -1, "", 0)
+                val gone = if (!wanted()) 0 else synchronized(this@LiveSession) { if (ready && fed && now() - alive > (if (answered) 3_000L else 6_000L shl minOf(dead, 1))) { last = now(); dead++; socket?.cancel(); line } else 0 }
+                if (gone > 0) dropped(gone, -1, "", 0)
                 if (!wanted()) synchronized(this@LiveSession) {
                     if (ready || queue.isEmpty()) {
                         if (now() - used > Live.ready) { hangUp(1000); idle = null; return@launch }
@@ -203,8 +212,8 @@ class LiveSession(
         if (socket != null) return
         val wait = notBefore - now()
         if (wait > 0) { if (later?.isActive != true) later = scope.launch { delay(wait); synchronized(this@LiveSession) { later = null; if (queue.isNotEmpty() || wanted()) connect() } }; return }
-        val me = ++line; fed = false; greeted = false
-        Live.trace?.invoke(name, "connect")
+        val me = ++line; fed = false; greeted = false; answered = false
+        Live.trace?.invoke(name, "connect"); Live.opens(now(), true)
         socket = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(setup()) }
             override fun onMessage(webSocket: WebSocket, text: String) = read(me, text)
@@ -223,9 +232,9 @@ class LiveSession(
             val busy = queue.isNotEmpty() || now() - last < 4_000
             if (ready && busy) lost = true
             socket = null; ready = false; line++
-            val why = Live.trouble(reason, if (httpCode == 101) 0 else httpCode)
+            val why = Live.trouble(reason, if (httpCode == 101) 0 else httpCode); if (why != null || busy) Live.complain(code, httpCode, "(${Live.opens(now())} connections in a minute) $reason")
             when {
-                why == Trouble.BadKey || why == Trouble.Limit -> { queue.clear(); tries = 0; notBefore = now() + 1_000; Out.Failed(why) }
+                why == Trouble.BadKey || why == Trouble.Limit -> { queue.clear(); tries = 0; pause = if (now() - refused > 60_000) 1_000 else minOf(pause * 2, 16_000); refused = now(); notBefore = refused + pause; Out.Failed(why) }
                 !busy -> { tries = 0; null }
                 tries >= 2 -> { queue.clear(); tries = 0; lost = false; notBefore = now() + 1_000; Out.Failed(why ?: if (code > 0 || httpCode > 0) Trouble.Busy else Trouble.NoInternet) }
                 else -> { notBefore = now() + if (tries++ == 0) 250 else 1_000; connect(); null }
@@ -246,8 +255,9 @@ class LiveSession(
                 if (lost) { lost = false; queue.clear(); news += Out.Lost }
                 while (queue.isNotEmpty()) { fed = true; val q = queue.removeFirst(); sent += q.length; socket?.send(q) }
             }
-            m.optJSONObject("error")?.let { e -> news += Out.Failed(Live.trouble(e.toString(), e.optInt("code")) ?: Trouble.Busy) }
+            m.optJSONObject("error")?.let { e -> Live.complain(e.optInt("code"), 0, e.toString()); news += Out.Failed(Live.trouble(e.toString(), e.optInt("code")) ?: Trouble.Busy) }
             m.optJSONObject("serverContent")?.let { c ->
+                answered = true; dead = 0
                 c.optJSONObject("inputTranscription")?.let { t -> t.optString("text").takeIf { it.isNotEmpty() }?.let { news += Out.Heard(it, Lang.of(t.optString("languageCode"))) } }
                 c.optJSONObject("outputTranscription")?.let { t -> t.optString("text").takeIf { it.isNotEmpty() }?.let { news += Out.Said(it) } }
                 val parts = c.optJSONObject("modelTurn")?.optJSONArray("parts")

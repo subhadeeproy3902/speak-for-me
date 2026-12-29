@@ -116,7 +116,7 @@ class Brain(val app: Application) : Does {
     private var liveNow: LiveInterpreter? = null; private var phoneNow: PhoneInterpreter? = null; @Volatile private var restUntil = 0L; private var counted = 0L
     @Synchronized private fun live(): LiveInterpreter? {
         val k = store.key ?: return null
-        return liveNow ?: LiveInterpreter(http, "${Live.URL}?key=$k", prefs.both, prefs.voice, scope, ::now) { e -> if (e is Interpreter.Out.Failed) restUntil = now() + when (e.why) { Trouble.NoInternet -> 8_000; Trouble.Busy -> 15_000; Trouble.Limit -> 60_000; Trouble.BadKey -> 600_000 }; talk.on(e) }.also { liveNow = it; counted = 0 }
+        return liveNow ?: LiveInterpreter(http, "${Live.URL}?key=$k", prefs.both, prefs.voice, scope, ::now) { e -> if (e is Interpreter.Out.Failed) android.util.Log.w("SpeakForMe", "Google: ${e.why}: ${Live.complaint}"); if (e is Interpreter.Out.Failed) restUntil = now() + when (e.why) { Trouble.NoInternet -> 8_000; Trouble.Busy -> 15_000; Trouble.Limit -> 60_000; Trouble.BadKey -> 600_000 }; talk.on(e) }.also { liveNow = it; counted = 0 }
     }
     /** The phone understands them without the internet. */
     private val hears get() = packs.has("${prefs.theirs.code}.onnx") != null
@@ -240,7 +240,7 @@ class Brain(val app: Application) : Does {
         val x = try { google.read(jpeg, prefs.read).let { if (it.isEmpty()) Photo(problem = "I could not find any writing. Go closer, and hold the phone still.") else Photo(pairs = it) } } catch (p: Google.Problem) { Photo(problem = explain(p.why)) }
         _ui.update { it.copy(photo = x) }
     } }
-    private fun explain(t: Trouble) = when (t) { Trouble.NoInternet -> "This needs the internet, and there is none right now."; Trouble.BadKey -> if (store.key == null) "This needs your free Google key. Add it in Settings." else "Google did not accept your key. Check it in Settings."; Trouble.Limit -> "Google's free limit is used up for now. Try again in a minute."; Trouble.Busy -> "Google did not answer properly. Try again." }
+    private fun explain(t: Trouble) = when (t) { Trouble.NoInternet -> "This needs the internet, and there is none right now."; Trouble.BadKey -> if (store.key == null) "This needs your free Google key. Add it in Settings." else "Google did not accept your key. Check it in Settings."; Trouble.Limit -> "Google says: too many requests. Try again in a minute."; Trouble.Busy -> "Google did not answer properly. Try again." }
 
     // ------------------------------------------------ settings
 

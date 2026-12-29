@@ -174,7 +174,7 @@ class TapTest {
         says(Ui(line3.copy(trouble = Trouble.BadKey), phone = phone), "Google did not accept your key.", "Check it") { _, n -> assertEquals(Place.Key, n.here) }
         says(Ui(line3.copy(trouble = Trouble.NoInternet), phone = phone), "No internet. Phrases and typing still work.", null); says(Ui(line3.copy(trouble = Trouble.NoInternet), phone = phone.copy(packs = packs(done = true))), "No internet. The phone translates on its own.", null)
         says(Ui(line3.copy(trouble = Trouble.NoInternet), Prefs(read = Lang.Hi), phone), "No internet. The phrases still work.", null)
-        says(Ui(line3.copy(trouble = Trouble.Limit), phone = phone), "Google's free limit is used up for now. Try again in a minute.", null); says(Ui(line3.copy(missed = true), phone = phone), "I didn't catch that. Please say it once more.", null)
+        says(Ui(line3.copy(trouble = Trouble.Limit), phone = phone), "Google says: too many requests. Try again in a minute.", null); says(Ui(line3.copy(missed = true), phone = phone), "I didn't catch that. Please say it once more.", null)
         says(Ui(line3.copy(phase = Phase.Off), phone = phone.copy(call = true)), "You are on a call. It listens again when the call ends.", null)
         says(Ui(line3, phone = phone.copy(blocked = true)), "Another app is using the microphone.", null); says(Ui(line3, phone = phone.copy(mute = true)), "The sound is low. They may not hear the phone.", "Turn up") { l, _ -> assertEquals(listOf("turnUp"), l.did) }
     }

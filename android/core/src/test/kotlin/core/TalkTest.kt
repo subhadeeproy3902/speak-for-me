@@ -101,6 +101,10 @@ class TalkTest {
         val s = Stage(this, Talk.Rules(own = true)); s.who = Who.Me; s.voiceless = true; s.silence(500); s.speech(1500); s.silence(3500)
         assertEquals(1, s.said.size); assertTrue(s.whole.isEmpty()); assertEquals(listOf(2400), s.google); assertEquals(Voice.Said, s.lines.single().voice)
     }
+    /** What Google complains about is kept for the log, but never the key. */
+    @Test fun theKeyIsNeverWrittenDown() {
+        Live.complain(429, 0, "You exceeded your quota.\n  key=abc123&x=1 AIzaSyD-EXAMPLE_ONLY end"); assertEquals("429 0 You exceeded your quota. (key)&x=1 (key) end", Live.complaint)
+    }
     @Test fun whereTheVoiceTakesABreath() {
         fun cut(s: String, from: Int = 0) = s.substring(from, Talk.Bits.end(s, from))
         assertEquals("I will be late today,", cut("I will be late today, the train")); assertEquals("", cut("Yes, I need")); assertEquals("", cut("It costs 3,500 rupees")); assertEquals("", cut("It costs 8.")); assertEquals("It costs 8.5 rupees.", cut("It costs 8.5 rupees. And"))

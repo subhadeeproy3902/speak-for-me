@@ -212,7 +212,7 @@ private fun Modifier.offsetStart() = this.graphicsLayer { translationX = -10.dp.
         t.notReady || !ui.ready -> N(Icons.key, "One step left before it can translate.", "Set up") { nav.go(Place.Setup) }
         ui.phone.call && t.phase == Phase.Off -> N(Icons.mic, "You are on a call. It listens again when the call ends.")
         t.trouble == Trouble.BadKey -> N(Icons.key, "Google did not accept your key.", "Check it") { nav.go(Place.Key) }
-        t.trouble == Trouble.Limit -> N(Icons.warn, if (alone) "Google's free limit is used up for now. The phone translates on its own." else "Google's free limit is used up for now. Try again in a minute.")
+        t.trouble == Trouble.Limit -> N(Icons.warn, if (alone) "Google says: too many requests. The phone translates on its own." else "Google says: too many requests. Try again in a minute.")
         t.trouble != null -> N(Icons.offline, if (alone) "No internet. The phone translates on its own." else if (ui.typesAlone) "No internet. Phrases and typing still work." else "No internet. The phrases still work.", if (alone) null else "Phrases") { nav.go(Place.Phrases) }
         ui.phone.blocked && t.phase != Phase.Off -> N(Icons.mic, "Another app is using the microphone.")
         ui.phone.mute && t.phase != Phase.Off -> N(Icons.speaker, "The sound is low. They may not hear the phone.", "Turn up") { does.turnUp() }

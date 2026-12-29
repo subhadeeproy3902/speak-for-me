@@ -240,6 +240,14 @@ class LiveTroubleTest {
                 r.google.refuse = null; r.silence(1200); r.english(2100); r.silence(2000); assertEquals(1, r.said.size); assertEquals("ബസ് സ്റ്റോപ്പ് എവിടെ ആണെന്ന് പറയാമോ ചേട്ടാ", r.lines.last().said); assertNull(r.talk.state.value.trouble)
             }
         },
+        {   // Google says "quota" again and again: every pause is longer than the one before. Somebody whose app knocked thousands of times was locked out for days
+            Room(FakeGoogle().also { it.kick = 1011 to "You exceeded your current quota, please check your plan" }).use { r ->
+                r.silence(300); repeat(6) { r.english(1200); r.silence(800) }; val n = r.google.knocks; println("quota: knocked $n times in 12 s"); assertTrue("$n", n in 4..12); assertEquals(Trouble.Limit, r.talk.state.value.trouble); assertTrue(r.said.isEmpty())
+            }
+        },
+        {   // Google is slow, but the line is alive: it is not hung up on
+            Room(FakeGoogle()).use { r -> r.silence(500); val n = r.google.knocks; r.google.lines.toList().forEach { it.swallowed = true }; r.english(2100); r.silence(2200); r.google.lines.toList().forEach { it.swallowed = false }; r.silence(700); assertEquals(n, r.google.knocks) }
+        },
         {   // no internet at all: said within a few seconds
             val g = FakeGoogle(); val r = Room(g, phoneCanHelp = false); g.server.close(); r.silence(300); r.english(1200); r.silence(3500); assertEquals(Trouble.NoInternet, r.talk.state.value.trouble); r.live.close(); r.scope.cancel()
         },
