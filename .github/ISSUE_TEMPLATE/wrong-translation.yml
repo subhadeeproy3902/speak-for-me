@@ -1,0 +1,23 @@
+name: A wrong translation
+description: It heard, translated or said something wrong
+labels: [translation]
+body:
+  - type: dropdown
+    id: theirs
+    attributes: { label: They speak, options: [English, Hindi, Bengali, Malayalam] }
+    validations: { required: true }
+  - type: dropdown
+    id: yours
+    attributes: { label: You speak, options: [English, Hindi, Bengali, Malayalam] }
+    validations: { required: true }
+  - type: textarea
+    id: said
+    attributes: { label: What was really said, description: In any letters you like. }
+    validations: { required: true }
+  - type: textarea
+    id: got
+    attributes: { label: What the app showed or said }
+    validations: { required: true }
+  - type: input
+    id: right
+    attributes: { label: What would have been right }

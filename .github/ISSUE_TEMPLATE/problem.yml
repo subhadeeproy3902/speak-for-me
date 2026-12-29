@@ -1,0 +1,25 @@
+name: Something does not work
+description: It stops, stays silent, crackles, closes itself, or a button does nothing
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "What did you do, and what did the app do?" }
+    validations: { required: true }
+  - type: input
+    id: phone
+    attributes: { label: Phone and Android version, placeholder: "Pixel 9, Android 16" }
+    validations: { required: true }
+  - type: dropdown
+    id: net
+    attributes: { label: Internet, options: [Wi-Fi, Mobile data, Bad or none, I do not know] }
+  - type: input
+    id: ear
+    attributes: { label: "Earbuds or loudspeaker connected?", placeholder: "none" }
+  - type: checkboxes
+    id: key
+    attributes:
+      label: Before you send
+      options:
+        - label: My Google key is not visible in the text or the pictures
+          required: true

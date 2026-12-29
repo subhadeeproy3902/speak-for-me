@@ -1,0 +1,11 @@
+name: An idea
+description: Something that would help you in a real conversation
+labels: [enhancement]
+body:
+  - type: textarea
+    id: when
+    attributes: { label: "When did you miss it?", description: The real situation helps more than the solution. }
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes: { label: Your idea }
