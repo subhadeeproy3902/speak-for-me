@@ -31,7 +31,7 @@ class Store(app: Context) {
     fun prefs(): Prefs {
         val d = Prefs(); val both = (Lang.of(p.getString("read", null)) ?: d.read).let { d.both.mine(it) }.let { b -> Lang.of(p.getString("theirs", null))?.takeIf { it != b.mine }?.let { b.theirs(it) } ?: b }
         return Prefs(
-            read = both.mine, theirs = both.theirs, voice = p.getString("voice2", null)?.takeIf { v -> Voices.all.any { it.first == v } } ?: d.voice,
+            read = both.mine, theirs = both.theirs, voice = p.getString("voice3", null)?.takeIf { v -> Voices.all.any { it.first == v } } ?: d.voice,
             auto = p.getBoolean("auto", d.auto), pace = Pace.entries.firstOrNull { it.name == p.getString("pace", null) } ?: d.pace, aloud = p.getBoolean("aloud", d.aloud),
             original = p.getBoolean("original", d.original), manglish = p.getBoolean("manglish", d.manglish), captions = p.getBoolean("captions", d.captions), keep = p.getBoolean("keep", d.keep),
             offlineOnly = p.getBoolean("offlineOnly", d.offlineOnly), log = p.getBoolean("log", d.log), shade = Shade.entries.firstOrNull { it.name == p.getString("shade", null) } ?: d.shade,
@@ -39,7 +39,7 @@ class Store(app: Context) {
         )
     }
     fun save(x: Prefs) = p.edit {
-        putString("read", x.read.code); putString("theirs", x.theirs.code); putString("voice2", x.voice); putBoolean("auto", x.auto); putString("pace", x.pace.name); putBoolean("aloud", x.aloud)
+        putString("read", x.read.code); putString("theirs", x.theirs.code); putString("voice3", x.voice); putBoolean("auto", x.auto); putString("pace", x.pace.name); putBoolean("aloud", x.aloud)
         putBoolean("original", x.original); putBoolean("manglish", x.manglish); putBoolean("captions", x.captions); putBoolean("keep", x.keep); putBoolean("offlineOnly", x.offlineOnly); putBoolean("log", x.log); putString("shade", x.shade.name)
         putString("saved", JSONArray(x.saved.map { JSONObject().put("mine", it.en).put("ml", it.ml) }).toString())
     }

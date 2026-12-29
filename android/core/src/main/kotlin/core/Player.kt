@@ -36,12 +36,13 @@ class Player(
     /** Milliseconds of nothing new after which a voice counts as finished, even if nobody said so. */ private val gap: Long = 1_500,
     /** The most a quiet voice is turned up. */ private val louder: Float = 1f,
 ) {
-    private class Piece(val voice: Long, /** null: that was all. */ val pcm: ShortArray?, val rate: Int, val age: Int, /** When it arrived. */ val at: Long = System.nanoTime() / 1_000_000)
+    private class Piece(val voice: Long, /** null: that was all. */ val pcm: ShortArray?, val rate: Int, val age: Int, /** When it arrived. */ val at: Long = System.nanoTime() / 1_000_000, /** Not from Google: nothing to repair. */ val whole: Boolean = false)
     private val pieces = LinkedBlockingDeque<Piece>()
     /** Goes up with every stop. Older pieces are not played any more. */
     @Volatile private var age = 0
 
-    fun say(voice: Long, pcm: ShortArray, rate: Int) { if (pcm.isNotEmpty()) pieces += Piece(voice, pcm, rate, age) }
+    /** `whole`: made on this phone in one piece. The repair of Google's stuck bits must keep its hands off it: it could take a long, even vowel for one. */
+    fun say(voice: Long, pcm: ShortArray, rate: Int, whole: Boolean = false) { if (pcm.isNotEmpty()) pieces += Piece(voice, pcm, rate, age, whole = whole) }
     fun finish(voice: Long) { pieces += Piece(voice, null, 0, age) }
     @Synchronized fun stop() { age++ }
     /** Milliseconds of voice to have in hand before it begins. A voice that ran dry doubles it, also for the next ones: on a bad network it is better to begin later than to break off. */
@@ -78,7 +79,7 @@ class Player(
                     i.remove(); came = clock(); news = came; all = p.pcm == null; p.pcm?.let {
                         // How much later than it was needed did it come? A pause that Google makes between two phrases begins softly and does not count.
                         if (first == 0L) first = p.at; val behind = p.at - first - (got - mend.cut * 1000L / rate); if (behind > 0) { if (calm) first += behind else late = maxOf(late, behind) }
-                        got += it.size * 1000L / p.rate; hand.add(mend.add(it)); calm = hand.soft
+                        got += it.size * 1000L / p.rate; if (p.whole) { mend.rest().let { r -> if (r.isNotEmpty()) hand.add(r) }; hand.add(it) } else hand.add(mend.add(it)); calm = hand.soft
                     }
                 }
                 val last = all || turn || (others && clock() - came > still); val t = track; val step = rate / 50      // last: nothing more comes before this has to be out

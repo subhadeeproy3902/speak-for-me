@@ -61,7 +61,7 @@ class PhoneInterpreter(
         if (r.heard.isNotBlank()) {
             out(Interpreter.Out.Turned(t.id, r.who)); out(Interpreter.Out.Heard(t.id, r.who, r.heard, both.of(r.who)))
             r.said?.let { out(Interpreter.Out.Said(t.id, r.who, it.text, it.sure)) }
-            r.sound?.let { out(Interpreter.Out.Voice(t.id, r.who, it.pcm, it.rate)) }
+            r.sound?.let { out(Interpreter.Out.Voice(t.id, r.who, it.pcm, it.rate, whole = true)) }
         }
         out(Interpreter.Out.Done(t.id))
     }

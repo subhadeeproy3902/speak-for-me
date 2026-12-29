@@ -21,7 +21,7 @@ enum class Shade(val title: String) { Phone("Automatic"), Light("Light"), Dark("
 /** What the person chose. Saved on the phone. */
 @Immutable data class Prefs(
     /** What you speak and read. */ val read: Lang = Lang.En, /** What the people around you speak. */ val theirs: Lang = Lang.Ml,
-    /** The Google voice that speaks both languages: always a woman's. */ val voice: String = "Native",
+    /** Whose voice speaks: the phone's own ("Phone") or one of Google's. Always a woman's. */ val voice: String = "Phone",
     val auto: Boolean = true, val pace: Pace = Pace.Normal, /** Their words are said to you, not only shown. */ val aloud: Boolean = true,
     val original: Boolean = true, val manglish: Boolean = true, val captions: Boolean = false,
     val keep: Boolean = true, val offlineOnly: Boolean = false, val shade: Shade = Shade.Phone, val saved: List<Phrase> = emptyList(),

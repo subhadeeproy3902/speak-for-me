@@ -36,7 +36,7 @@ Made for living in a place whose language you do not speak: the landlord, the bu
 
 - **Nobody has to press anything.** It hears by the language who is speaking, waits until the sentence is over, and says it in the other language.
 - **Quick.** On the test phone the voice starts about 1 to 2 seconds after the last word.
-- **Voices from the region.** A Malayalam voice from Kerala, a Bengali voice from Bengal, and so on. Always a woman's voice.
+- **A voice that does not break.** The phone makes it itself, in one piece, with an Indian voice for each language: a woman's, when the phone has one. Google's voices from Kerala, Bengal and so on can be chosen in the settings.
 - **You can check what was said for you:** the words, how Malayalam sounds in English letters, and what it means when translated back.
 - **Prices stand out,** so you do not miss the important number.
 - **For noisy places:** hold the button while you speak, and only you are heard.
@@ -89,12 +89,12 @@ flowchart LR
   a --> who{Who was it?}
   b --> who
   vad --> turn[Is the sentence over?<br/>Smart Turn]
-  who --> mend[Repair the voice]
-  mend --> say[Say it out loud]
+  who --> own[The phone's own voice<br/>says Google's words]
+  own --> say[Say it out loud]
   turn --> say
 ```
 
-Every sentence goes to Google twice, once into each language. As soon as it is clear who is speaking, the line that is not needed is closed. The app also mends Google's voice: when it is late, Google repeats tiny pieces of it, and that sounds like a crackle inside a word.
+Every sentence goes to Google twice, once into each language. As soon as it is clear who is speaking, the line that is not needed is closed. Google translates, and the phone's own voice says it: Google's words are right, but its live voice sometimes freezes for a moment, and that sounds like a crackle inside a word. Google's voices can still be chosen in the settings. Then the app cuts the frozen bits out.
 
 The whole story, with everything that broke and why, is in [the developer guide](android/README.md). How it looks and why: [DESIGN.md](DESIGN.md).
 

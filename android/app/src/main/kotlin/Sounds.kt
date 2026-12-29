@@ -116,6 +116,7 @@ class Speaker(private val audio: AudioManager, started: (Long) -> Unit, ended: (
     private val loud = Player("speaker", { Out(it, own()) }, started, ended, level, louder = 1.8f)
     private val quiet = Player("earbuds", { rate -> audio.buds()?.let { Out(rate, it) } }, gap = 1500)
     override fun say(turn: Long, pcm: ShortArray, rate: Int) = loud.say(turn, pcm, rate)
+    override fun sayWhole(turn: Long, pcm: ShortArray, rate: Int) = loud.say(turn, pcm, rate, whole = true)
     override fun finish(turn: Long) = loud.finish(turn)
     override fun stop() { loud.stop(); quiet.stop() }
     @Volatile override var ear = false

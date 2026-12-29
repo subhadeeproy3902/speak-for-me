@@ -1,6 +1,7 @@
 package io.github.subhadeeproy3902.speakforme.core
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,8 @@ data class TalkState(
 /** The loudspeaker for everybody around, and the earbuds for you alone. */
 interface Mouth {
     fun say(turn: Long, pcm: ShortArray, rate: Int)
+    /** A voice made on the phone. Nothing of it was damaged on the way, so nothing is repaired. */
+    fun sayWhole(turn: Long, pcm: ShortArray, rate: Int) = say(turn, pcm, rate)
     /** Nothing more is coming for this one. */
     fun finish(turn: Long)
     fun stop()
@@ -66,7 +69,7 @@ class Talk(
     private val rules: () -> Rules,
     private val pick: () -> Interpreter?, private val backup: (Interpreter?) -> Interpreter?,
     private val translateBack: suspend (String) -> String? = { null },
-    /** Says words with the phone's own voice, for the rare time that Google sends words without a voice. */
+    /** Says words with the phone's own voice. */
     private val speakIt: suspend (String, Lang) -> Sound? = { _, _ -> null },
     private val save: (Line) -> Unit = {},
     /** Somebody may speak now: a good moment to open the lines, so that no time is lost when they do. */ private val expect: () -> Unit = {},
@@ -77,6 +80,11 @@ class Talk(
         /** Silence after an unfinished one. */ val slow: Int = 900,
         /** Say their words to you too. Off: you only read them. */ val aloud: Boolean = false,
         val both: Both = Both(),
+        /**
+         * Google translates, and the phone's own voice says it. Google's words are right while its voice gets stuck, mumbles or says the sentence before once more:
+         * known faults of gemini-4-live-translate (December 2026). A voice made here in one piece cannot break on the way.
+         */
+        val own: Boolean = false,
     )
     private class Turn(val id: Long, val started: Long, val only: Who?, val by: Interpreter?, val both: Both) {
         val audio = ArrayList<ShortArray>(); var samples = 0
@@ -89,6 +97,11 @@ class Talk(
         /** Cut only because it was so long: the speaker may go on at once. */ var notBefore = 0L
         /** Since when it has been waiting for somebody else to finish. */ var waits = 0L
         /** Counts up whenever more of it came in after all. */ var version = 0
+        /** Said by the phone's own voice: how much of the text it has got, how many bits it is still working on, and the last of them. */ var told = 0; var making = 0; var made: Job? = null
+        /** Google is done, only the phone's voice is not ready yet. */ var over = false
+        /** The phone has no voice for this language: Google's is used after all. */ var borrowed = false
+        private val spares = Array(2) { ArrayList<Interpreter.Out.Voice>() }
+        /** Google's own voice, in case it is needed. */ fun spare(side: Who) = spares[side.ordinal]
         private val voices = Array(2) { ArrayList<Interpreter.Out.Voice>() }
         fun voice(side: Who) = voices[side.ordinal]
         /** What the phone can say about it: their words in your language, or yours in theirs. */
@@ -239,19 +252,40 @@ class Talk(
     private fun receive(e: Interpreter.Out) {
         val t = turns[e.turn] ?: return
         when (e) {
-            is Interpreter.Out.Turned -> { t.who = e.who; words(t); if (_state.value.trouble != null) show { it.copy(trouble = null) }; release(t) }
+            is Interpreter.Out.Turned -> { t.who = e.who; words(t); if (_state.value.trouble != null) show { it.copy(trouble = null) }; release(t); tell(t) }
             is Interpreter.Out.Heard -> { t.heard[e.side.ordinal] = e.text; if (e.lang != null) t.lang = e.lang; words(t) }
-            is Interpreter.Out.Said -> { t.said[e.side.ordinal] = e.text; t.sure = e.sure; words(t) }
-            is Interpreter.Out.Voice -> if (t.who == null || t.who == e.side) {          // the other translator is not needed
-                t.voice(e.side) += e; t.done = false                                       // more after all: it is over when the interpreter says so again
-                when {
-                    e.side == Who.Them && mouth.ear -> if (on && rules().aloud) mouth.whisper(e.pcm, e.rate)      // into your earbuds, while they are still talking
-                    t.released -> more(t)
-                    else -> release(t)
+            is Interpreter.Out.Said -> { t.said[e.side.ordinal] = e.text; t.sure = e.sure; words(t); tell(t) }
+            is Interpreter.Out.Voice -> if (own(t)) t.spare(e.side) += e else if (t.who == null || t.who == e.side) voiced(t, e)          // the other translator is not needed
+            is Interpreter.Out.Failed -> retry(t, e.why)
+            is Interpreter.Out.Done -> { tell(t, all = true); if (t.making > 0) t.over = true else done(t) }
+        }
+    }
+    private fun voiced(t: Turn, e: Interpreter.Out.Voice) {
+        t.voice(e.side) += e; t.done = false                                       // more after all: it is over when the interpreter says so again
+        when {
+            e.side == Who.Them && mouth.ear -> if (on && rules().aloud) mouth.whisper(e.pcm, e.rate)      // into your earbuds, while they are still talking
+            t.released -> more(t)
+            else -> release(t)
+        }
+    }
+
+    private fun own(t: Turn) = rules().own && !t.borrowed && t.by?.alone != true
+    /** Gives the translation to the phone's own voice, bit by bit as it comes in, so that the first words are ready when the speaker stops. */
+    private fun tell(t: Turn, all: Boolean = false) {
+        val who = t.who ?: return; if (!own(t) || (who == Who.Them && !rules().aloud)) return
+        val text = t.said[who.ordinal]; val to = if (all) text.length else Bits.end(text, t.told); if (to <= t.told) return
+        val bit = text.substring(t.told, to).trim(); val first = t.told == 0; t.told = to; if (bit.none { it.isLetterOrDigit() }) return
+        val l = Lang.ofScript(text) ?: t.both.into(who); val before = t.made; t.making++
+        t.made = scope.launch {
+            val s = runCatching { speakIt(bit, l) }.getOrNull(); before?.join()
+            post {
+                t.making--
+                if (turns[t.id] === t) {
+                    if (s != null) voiced(t, Interpreter.Out.Voice(t.id, who, if (first) s.pcm else ShortArray(s.rate * Bits.BREATH / 1000) + s.pcm, s.rate, whole = true))
+                    else if (t.voice.isEmpty()) { t.borrowed = true; for (v in t.spare(who)) voiced(t, v); t.spare(who).clear() }
+                    if (t.making == 0 && t.over) { t.over = false; done(t) }
                 }
             }
-            is Interpreter.Out.Failed -> retry(t, e.why)
-            is Interpreter.Out.Done -> done(t)
         }
     }
 
@@ -280,7 +314,7 @@ class Talk(
     private fun more(t: Turn) { if (t.hushed) return; if (!loud && mustWait(t)) { if (t !in waiting) waiting += t } else { if (floor == null) floor = t; hand(t) } }
     private fun hand(t: Turn) {
         if (t.hushed) { if (floor === t) floor = null; return }
-        if (t.handed < t.voice.size) { hearNothing(t.id); while (t.handed < t.voice.size) { val v = t.voice[t.handed++]; mouth.say(t.id, v.pcm, v.rate) } }
+        if (t.handed < t.voice.size) { hearNothing(t.id); while (t.handed < t.voice.size) { val v = t.voice[t.handed++]; if (v.whole) mouth.sayWhole(t.id, v.pcm, v.rate) else mouth.say(t.id, v.pcm, v.rate) } }
         if (t.done) { mouth.finish(t.id); if (floor === t) floor = null; pump() }
     }
     /** An interpreter does not talk over people, and says one thing after the other. But noise must not keep the phone silent for ever. */
@@ -309,7 +343,7 @@ class Talk(
         val who = t.who; val words = who?.let { t.said[it.ordinal] } ?: ""
         if (who != null && t.voice.isEmpty() && !t.hushed && words.isNotBlank() && (who == Who.Me || (rules().aloud && !mouth.ear))) scope.launch {
             val s = runCatching { speakIt(words, Lang.ofScript(words) ?: t.both.into(who)) }.getOrNull()
-            if (s != null) post { if (t.voice.isEmpty() && turns[t.id] === t) { t.voice += Interpreter.Out.Voice(t.id, who, s.pcm, s.rate); release(t) } }
+            if (s != null) post { if (t.voice.isEmpty() && turns[t.id] === t) { t.voice += Interpreter.Out.Voice(t.id, who, s.pcm, s.rate, whole = true); release(t) } }
         }
         val l = _state.value.lines.lastOrNull { it.id == t.id }
         if (l == null || (l.heard.isBlank() && l.said.isBlank())) {
@@ -353,6 +387,25 @@ class Talk(
 
     /** Gives up waiting for a gap in the talk, and opens the ears again if a voice went missing. Call it once. */
     fun watch() = scope.launch { while (isActive) { delay(250); if (waiting.isNotEmpty() || loud) post { pump(); if (loud && now() - beat > 5_000) quietNow() } } }
+
+    /** Cuts a translation that is still coming in where a person would take a breath. */
+    internal object Bits {
+        /** Milliseconds between two bits. */ const val BREATH = 160
+        private val ends = ".?!।…"; private val short = setOf("Rs", "Mr", "Mrs", "Ms", "Dr", "St", "Sr", "Jr")
+        /** Up to where `text` can be said now, counted from `from`. The very first bit may end at a comma, so that the voice begins early. */
+        fun end(text: String, from: Int): Int {
+            var best = from
+            for (i in from until text.length) {
+                val c = text[i]; val next = text.getOrNull(i + 1); if (c !in ends && !(c == ',' && from == 0 && best == 0)) continue
+                if (next != null && !next.isWhitespace()) continue                                        // 8.5, 3,500, a.m.
+                if (next == null && c in ".," && text.getOrNull(i - 1)?.isDigit() == true) continue          // "8." may still become 8.5
+                val word = text.substring(from, i).takeLastWhile { !it.isWhitespace() }; if (c == '.' && (word in short || (word == "No" && text.substring(i + 1).trimStart().firstOrNull()?.isDigit() != false))) continue      // Rs. 500, Dr. Nair, No. 5
+                if (text.substring(from, i).count { it.isLetterOrDigit() } < if (c == ',') 12 else 2) continue
+                best = i + 1
+            }
+            return best
+        }
+    }
 
     companion object { /** Milliseconds the microphone needs to hand over the last sound. */ const val LAST = 200L }
 }

@@ -26,7 +26,7 @@ interface Interpreter {
         data class Heard(override val turn: Long, val side: Who, val text: String, val lang: Lang?) : Out
         /** The whole translation so far. Side Them: into your language. Side Me: into theirs. */
         data class Said(override val turn: Long, val side: Who, val text: String, val sure: Boolean = true) : Out
-        class Voice(override val turn: Long, val side: Who, val pcm: ShortArray, val rate: Int) : Out
+        class Voice(override val turn: Long, val side: Who, val pcm: ShortArray, val rate: Int, /** Made on the phone in one piece: there is nothing to repair in it. */ val whole: Boolean = false) : Out
         /** It is clear now who is talking. */
         data class Turned(override val turn: Long, val who: Who) : Out
         data class Done(override val turn: Long) : Out

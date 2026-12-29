@@ -34,6 +34,14 @@ class PlayerTest {
     private fun sound(ms: Int, rate: Int = 24000) = ShortArray(rate * ms / 1000) { 3000 }
     private fun wait(ms: Long = 3000, until: () -> Boolean) { val end = now() + ms; while (!until() && now() < end) Thread.sleep(5) }
 
+    /** A voice made on the phone goes out as it is. The repair looks for a swing that repeats and fades, and a long "aaah" does just that. */
+    @Test fun aWholeVoiceIsNotRepaired() {
+        fun played(whole: Boolean): Int { val n = java.util.concurrent.atomic.AtomicInteger(); val done = java.util.concurrent.CountDownLatch(1)
+            val p = Player("w", { r -> object : Track { val t = Fake(r); override val ahead get() = t.ahead; override fun heard() = t.heard(); override fun close() = t.close(); override fun write(pcm: ShortArray, from: Int, n0: Int) = t.write(pcm, from, n0).also { k -> n.addAndGet((from until from + k).count { pcm[it].toInt() !in -2..2 }) } } }, ended = { done.countDown() })
+            val a = ShortArray(30_000) { i -> val fade = if (i < 9000) 1.0 else if (i < 15_000) Math.pow(.9, (i - 9000) / 120.0) else 1.0; val k = i % 120; ((9000 * kotlin.math.sin(2 * Math.PI * k / 120) + 4000 * kotlin.math.sin(6 * Math.PI * k / 120)) * fade).toInt().toShort() }
+            p.say(1, a, 24_000, whole); p.finish(1); done.await(6, java.util.concurrent.TimeUnit.SECONDS); return n.get() }
+        val whole = played(true); val mended = played(false); println("whole ${whole / 24} ms, repaired ${mended / 24} ms"); assertTrue("$whole", whole > 28_000); assertTrue("$mended", mended < whole - 1_200)
+    }
     @Test fun startsAtOnceAndEndsWhenTheLastSoundWasHeard() {
         val p = player(); val t = now() - from; p.say(1, sound(200), 24000); p.say(1, sound(300), 24000); p.finish(1); wait { "end 1" in words }
         assertEquals(listOf("start 1", "closed", "end 1"), words); assertTrue(at("start 1") - t < 260); assertTrue("${at("end 1") - t}", at("end 1") - t in 660..950)

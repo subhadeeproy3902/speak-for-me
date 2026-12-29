@@ -74,6 +74,7 @@ class Probe : BroadcastReceiver() {
         "say" -> { val p = Phrases.all.firstOrNull { it.en == a } ?: Phrases.all[0]; val t = now(); b.phrase(p); withTimeoutOrNull(500) { while (b.ui.value.playing == null) delay(5) }; val first = withTimeoutOrNull(6_000) { while (b.talk.state.value.phase != Phase.Speaking) delay(5); now() - t }; withTimeoutOrNull(15_000) { while (b.ui.value.playing != null) delay(20) }; say("“${p.en}” began after ${first ?: "never"} ms, over after ${now() - t} ms") }
         "side" -> b.side(when (a) { "me" -> Who.Me; "them" -> Who.Them; else -> null })
         "echo" -> echo(c)
+        "lanes" -> lanes(c, a)
         "clear" -> b.clearTalk()
         "feed" -> feed(c, b, a)
         "photo" -> photo(b)
@@ -97,6 +98,43 @@ class Probe : BroadcastReceiver() {
     }
 
     /** Plays recordings of real people into the conversation instead of the microphone, one after the other, at normal speed. Pauses the real microphone first. */
+    /**
+     * Several lines to Google at once, without the rest of the app and without a sound, to compare ways of using them. Everything that comes back is kept in lane-<name>.jsonl.
+     * "name|model|target|voice|steps name|..." Steps: q5000 silence for 5 s, i5000 nothing at all for 5 s, end, g1 the recording g1.wav, b1000:g1 the same with its first second at once.
+     */
+    private suspend fun lanes(c: Context, a: String) = kotlinx.coroutines.coroutineScope {
+        val key = Store(c).key ?: return@coroutineScope say("no key"); val dir = c.getExternalFilesDir(null); val http = Live.client(); val rx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()); val tx = android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid())
+        for (spec in a.split(' ').filter { it.isNotBlank() }) launch(Dispatchers.IO) {
+            val (name, model, target, voice, steps) = spec.split('|', limit = 5); val file = File(dir, "lane-$name.jsonl").bufferedWriter(); val begin = now(); val ready = kotlinx.coroutines.CompletableDeferred<Boolean>(); var open = true
+            fun keep(kind: String, what: String) = synchronized(file) { if (open) file.write("{\"t\":${now() - begin},\"k\":\"$kind\",\"m\":$what}\n") }
+            val to = Lang.of(target)!!; val setup = Live.setup(to, voice, Live.guide(to, if (to == Lang.En) Both(Lang.En, Lang.Hi) else Both(if (to == Lang.Bn) Lang.En else Lang.Bn, to))).replace(Live.MODEL.replace("/", "\\/"), "models/$model").replace(Live.MODEL, "models/$model")
+            val s = http.newWebSocket(okhttp3.Request.Builder().url("${Live.URL}?key=$key").build(), object : okhttp3.WebSocketListener() {
+                override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) { keep("open", JSONObject.quote("extensions=${response.header("Sec-WebSocket-Extensions")}")); webSocket.send(setup) }
+                fun got(x: String) { keep("in", x.replace('\n', ' ')); if ("setupComplete" in x) ready.complete(true) }
+                override fun onMessage(webSocket: okhttp3.WebSocket, text: String) = got(text)
+                override fun onMessage(webSocket: okhttp3.WebSocket, bytes: okio.ByteString) = got(bytes.utf8())
+                override fun onClosing(webSocket: okhttp3.WebSocket, code: Int, reason: String) { keep("closed", JSONObject.quote("$code $reason")); ready.complete(false); webSocket.close(1000, null) }
+                override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) { keep("failed", JSONObject.quote("${t.javaClass.simpleName} ${response?.code}")); ready.complete(false) }
+            })
+            if (withTimeoutOrNull(10_000) { ready.await() } == true) {
+                var next = now(); val quiet = Live.audio(ShortArray(1536)); var late = 0L
+                suspend fun pace() { next += 96; val d = next - now(); if (d > 0) delay(d) else late = maxOf(late, -d) }
+                for (step in steps.split(',')) {
+                    keep("step", JSONObject.quote(step))
+                    if (step == "end") s.send(Live.END)
+                    else if (step.matches(Regex("i\\d+"))) { delay(step.drop(1).toLong()); next = now() }
+                    else if (step.matches(Regex("q\\d+"))) repeat(step.drop(1).toInt() / 96) { s.send(quiet); pace() }
+                    else {
+                        val at = if (step.startsWith("b") && ':' in step) step.drop(1).substringBefore(':').toInt() * 16 else 0; val pcm = Google.wav(File(dir, "${step.substringAfter(':')}.wav").readBytes()).pcm
+                        for (k in 0 until pcm.size step 1536) { s.send(Live.audio(pcm.copyOfRange(k, minOf(pcm.size, k + 1536)))); if (k >= at) pace() }
+                    }
+                }
+                keep("step", JSONObject.quote("over, at most $late ms late"))
+            }
+            s.close(1000, null); delay(300); synchronized(file) { open = false; file.close() }; s.cancel()
+        }
+    }.also { say("lanes done") }
+
     private suspend fun feed(c: Context, b: Brain, names: String) {
         withContext(Dispatchers.Main) { b.listen(false) }; delay(400)
         val vad = SpeechDetector(c); val dice = java.util.Random(1); fun quiet() = ShortArray(512) { (dice.nextInt(17) - 8).toShort() }
@@ -317,3 +355,13 @@ class Probe : BroadcastReceiver() {
 
 /** The app's own loudspeaker, for the echo test. */
 private fun ProbeTrack(rate: Int): io.github.subhadeeproy3902.speakforme.core.Track = loudspeaker(rate)
+
+/** Keeps the internet for the test while the owner uses another app: Android cuts it off for an app that is out of sight and runs no service. */
+class Stay : android.app.Service() {
+    override fun onBind(i: Intent?) = null
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        getSystemService(android.app.NotificationManager::class.java).createNotificationChannel(android.app.NotificationChannel("test", "Test", android.app.NotificationManager.IMPORTANCE_LOW))
+        startForeground(77, android.app.Notification.Builder(this, "test").setSmallIcon(R.drawable.ic_note).setContentTitle("Test is running").build(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        android.os.Handler(mainLooper).postDelayed({ stopSelf() }, 420_000); return START_NOT_STICKY
+    }
+}

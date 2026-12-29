@@ -26,13 +26,15 @@ class TalkTest {
         var fails = false
         lateinit var talk: Talk
         val whispered = ArrayList<Long>(); var buds = false; val finished = ArrayList<Long>()
-        /** Google sends no voice. */ var dumb = false; val asked = ArrayList<Pair<String, Lang>>()
+        /** Google sends no voice. */ var dumb = false; /** The phone has no voice. */ var voiceless = false; /** Milliseconds the phone needs to make a voice. */ var slow = 0L; val whole = ArrayList<Int>(); val google = ArrayList<Int>(); val asked = ArrayList<Pair<String, Lang>>()
         val mouth = object : Mouth {
             override val ear get() = buds
             override fun whisper(pcm: ShortArray, rate: Int) { whispered += scope.currentTime }
             private val next = ArrayDeque<Long>()             // one voice after the other, like the real loudspeaker
             private fun start(turn: Long) { speaking = turn; said += turn to scope.currentTime; talk.voiceStarted(turn); scope.backgroundScope.launch { delay(1500); if (speaking == turn) { speaking = null; talk.voiceEnded(turn); next.removeFirstOrNull()?.let(::start) } } }
-            override fun say(turn: Long, pcm: ShortArray, rate: Int) { if (speaking == null) start(turn) else if (speaking != turn && turn !in next) next += turn }
+            override fun sayWhole(turn: Long, pcm: ShortArray, rate: Int) { whole += pcm.size; play(turn) }
+            override fun say(turn: Long, pcm: ShortArray, rate: Int) { google += pcm.size; play(turn) }
+            private fun play(turn: Long) { if (speaking == null) start(turn) else if (speaking != turn && turn !in next) next += turn }
             override fun finish(turn: Long) { finished += turn }
             override fun stop() { val w = next.toList(); next.clear(); speaking?.let { speaking = null; talk.voiceEnded(it) }; w.forEach { talk.voiceEnded(it) } }
         }
@@ -56,7 +58,7 @@ class TalkTest {
             override fun close() {}
         }
         val live = Fake(); val phone = Fake(alone = true)
-        init { talk = Talk(scope.backgroundScope, { scope.currentTime }, mouth, { delay(40); done }, { rules }, { live }, { if (it === live) phone else null }, { "Where is the bus?" }, { t, l -> asked += t to l; Sound(ShortArray(2400), 24000) }) ; talk.start(); talk.watch() }
+        init { talk = Talk(scope.backgroundScope, { scope.currentTime }, mouth, { delay(40); done }, { rules }, { live }, { if (it === live) phone else null }, { "Where is the bus?" }, { t, l -> asked += t to l; delay(slow); if (voiceless) null else Sound(ShortArray(2400), 24000) }) ; talk.start(); talk.watch() }
         suspend fun speech(ms: Int) = play(ms, loudFrame, .95f)
         suspend fun silence(ms: Int) = play(ms, stillFrame, .02f)
         private suspend fun play(ms: Int, f: ShortArray, p: Float) = repeat(ms / 32) { talk.frame(f, p); delay(32) }
@@ -78,6 +80,31 @@ class TalkTest {
     /** Seen on 29 December 2026: Google sent the words and no voice at all. Then the phone says them itself. */
     @Test fun wordsWithoutAVoiceAreSaidByThePhone() = runTest {
         val s = Stage(this); s.who = Who.Me; s.dumb = true; s.silence(500); s.speech(1500); s.silence(3000); assertEquals(1, s.said.size); assertEquals(listOf("ബസ് എവിടെ" to Lang.Ml), s.asked); assertEquals(Voice.Said, s.talk.state.value.lines.single().voice)
+    }
+    /** Google's voice breaks, its words do not. So the phone says them itself, and nothing of Google's voice may reach the loudspeaker. */
+    @Test fun thePhonesOwnVoiceSaysGooglesWords() = runTest {
+        for (me in listOf(Who.Me, Who.Them)) {
+            val s = Stage(this, Talk.Rules(aloud = true, own = true)); s.who = me; s.slow = 300; s.silence(500); s.speech(1500); s.silence(3500)
+            assertEquals(listOf(if (me == Who.Me) "ബസ് എവിടെ" to Lang.Ml else "Where are you going" to Lang.En), s.asked); assertEquals(1, s.said.size); assertEquals(listOf(2400), s.whole); assertTrue(s.google.isEmpty())
+            assertEquals(1, s.finished.size); assertEquals(Voice.Said, s.lines.single().voice); assertEquals(Phase.Listening, s.talk.state.value.phase)
+        }
+    }
+    /** The first sentence is made while the rest is still coming in. Every word is said once, in the right order, and "that was all" comes once, after the last bit. */
+    @Test fun aLongAnswerIsSaidBitByBit() = runTest {
+        val s = Stage(this, Talk.Rules(own = true)); s.who = Who.Me; s.dumb = true; s.slow = 400; s.silence(500); s.speech(1500); s.silence(100); val id = s.lines.single().id
+        // the made-up translator has said "ബസ് എവിടെ" by now. Google goes on with the same sentence, piece by piece
+        for (x in listOf("ബസ് എവിടെ?", "ബസ് എവിടെ? ഇന്ന് വൈകും, ട്രെയിൻ", "ബസ് എവിടെ? ഇന്ന് വൈകും, ട്രെയിൻ 10.30ന് വരും. ഗേറ്റ്", "ബസ് എവിടെ? ഇന്ന് വൈകും, ട്രെയിൻ 10.30ന് വരും. ഗേറ്റ് തുറക്കുമോ")) { s.talk.on(Interpreter.Out.Said(id, Who.Me, x)); s.silence(160) }
+        s.silence(4000); assertEquals(listOf("ബസ് എവിടെ?", "ഇന്ന് വൈകും, ട്രെയിൻ 10.30ന് വരും.", "ഗേറ്റ് തുറക്കുമോ"), s.asked.map { it.first }); assertEquals(3, s.whole.size); assertEquals(1, s.finished.size); assertEquals(1, s.said.size)
+    }
+    /** No voice for this language on the phone: then Google's is better than silence. */
+    @Test fun withoutAPhoneVoiceGooglesIsUsed() = runTest {
+        val s = Stage(this, Talk.Rules(own = true)); s.who = Who.Me; s.voiceless = true; s.silence(500); s.speech(1500); s.silence(3500)
+        assertEquals(1, s.said.size); assertTrue(s.whole.isEmpty()); assertEquals(listOf(2400), s.google); assertEquals(Voice.Said, s.lines.single().voice)
+    }
+    @Test fun whereTheVoiceTakesABreath() {
+        fun cut(s: String, from: Int = 0) = s.substring(from, Talk.Bits.end(s, from))
+        assertEquals("I will be late today,", cut("I will be late today, the train")); assertEquals("", cut("Yes, I need")); assertEquals("", cut("It costs 3,500 rupees")); assertEquals("", cut("It costs 8.")); assertEquals("It costs 8.5 rupees.", cut("It costs 8.5 rupees. And"))
+        assertEquals("", cut("Pay Rs. 500 to")); assertEquals("", cut("Room No. 5 is")); assertEquals("No.", cut("No. I need")); assertEquals("Yes.", cut("Yes. I need")); assertEquals("আজ আমার দেরি হবে।", cut("আজ আমার দেরি হবে। গেটটা")); assertEquals("One. Two.", cut("One. Two. Three")); assertEquals("", cut("One. Two, or three and four, and", 4)); assertEquals("OK.", cut("OK. So")); assertEquals("", cut(""))
     }
     /** Google had more to say after all, in many pieces. "That was all" may only be said once more, not after every piece: each time the loudspeaker was switched off and on. */
     @Test fun morePiecesAreOneVoice() = runTest {

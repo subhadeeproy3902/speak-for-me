@@ -35,13 +35,15 @@ object Live {
 
     /** The name of the choice "whoever is at home in the language". */
     const val NATIVE = "Native"
+    /** The name of the choice "the phone says it itself". Google's voice is only kept in reserve then. */
+    const val PHONE = "Phone"
     /**
      * Women who grew up with the language, from Google's voice library (GET /v1beta/voices?type=prebuilt&search=Malayalam, read on 29 December 2026):
      * a podcast host from Kozhikode, smooth and clear, a mother from West Bengal, casual, a friend from Uttar Pradesh and a mother from India who speaks Indian English. The general voices speak every language with one and the same accent.
      */
     @Volatile var native: Map<String, String> = mapOf("ml" to "ml-in-podcaster-1", "bn" to "bn-in-assistant-1", "hi" to "hi-in-assistant-5", "en" to "en-in-assistant-3")
     /** Google's name for the voice that speaks this language. */
-    fun voice(choice: String, l: Lang) = if (choice != NATIVE) choice else native[l.code]?.takeIf { !plain } ?: "Kore"
+    fun voice(choice: String, l: Lang) = if (choice != NATIVE && choice != PHONE) choice else native[l.code]?.takeIf { !plain } ?: "Kore"
     /** Google did not accept such a voice, so the general one speaks. */
     @Volatile var plain = false
     /** Other words for the translator, by target language. Only the test build uses it. */

@@ -97,7 +97,7 @@ class Brain(val app: Application) : Does {
     private fun ear(l: Lang): PhoneEar? = synchronized(ears) { ears[l] ?: packs.has("${l.code}.onnx")?.let { f -> runCatching { PhoneEar(f, app.assets.open("vocab/${l.code}.txt").bufferedReader().readLines()) }.getOrNull()?.also { ears[l] = it } } }
 
     private val speaker = Speaker(audio, { talk.voiceStarted(it) }, { talk.voiceEnded(it); if (it == outside.get()) quiet() }) { talk.voiceLevel(it) }
-    val talk: Talk = Talk(scope, ::now, speaker, { ends.of(it) > .5f }, { prefs.let { Talk.Rules(it.auto, it.pace.fast, it.pace.slow, it.aloud, it.both) } }, ::pick, { if (it?.alone == true) null else phone() },
+    val talk: Talk = Talk(scope, ::now, speaker, { ends.of(it) > .5f }, { prefs.let { Talk.Rules(it.auto, it.pace.fast, it.pace.slow, it.aloud, it.both, own = it.voice == Live.PHONE) } }, ::pick, { if (it?.alone == true) null else phone() },
         speakIt = { t, l -> withContext(work) { voice.speak(t, l) } },
         translateBack = { said -> withContext(work) { back(said) } }, save = { l -> if (prefs.log && (l.heard.isNotBlank() || l.said.isNotBlank())) scope.launch(Dispatchers.IO) { store.remember(l, System.currentTimeMillis()); _ui.update { it.copy(history = store.history()) } } }, expect = { warm() })
     /** What they hear, in your language, or at least in English. */
@@ -196,7 +196,7 @@ class Brain(val app: Application) : Does {
         if (s != null) play(s) else { quiet(); asks.tryEmit(Ask.Tell("This phone has no ${l.english} voice yet.${if (l == prefs.theirs) " Get it in Settings, Phone setup." else ""}")) }
     } }
     /** The app stops listening while this sounds. */
-    internal fun play(s: Sound) { val id = outside.decrementAndGet(); speaker.stop(); talk.outside(id); speaker.say(id, s.pcm, s.rate); speaker.finish(id) }
+    internal fun play(s: Sound) { val id = outside.decrementAndGet(); speaker.stop(); talk.outside(id); speaker.sayWhole(id, s.pcm, s.rate); speaker.finish(id) }
     private fun quiet() = _ui.update { it.copy(playing = null, typed = it.typed.copy(speaking = false)) }
 
     override fun say(line: Line) { saying?.cancel(); quiet(); if (talk.hasVoice(line.id)) talk.again(line.id) else speak(line.said, Lang.ofScript(line.said) ?: prefs.both.into(line.who)) }
@@ -262,7 +262,7 @@ class Brain(val app: Application) : Does {
     /** Asked from Google once. After that it comes from memory, because the free limit for these is low. */
     private val samples = java.util.concurrent.ConcurrentHashMap<String, Sound>()
     override fun sample(voice: String) { if (_ui.value.playing == voice) { hush(); return }; saying?.cancel(); _ui.update { it.copy(playing = voice) }; saying = scope.launch {
-        try { val l = prefs.theirs; val s = samples[voice + l] ?: google.speak(this@Brain.voice.hello.getValue(l), Live.voice(voice, l)).also { samples[voice + l] = it }; ensureActive(); play(s) } catch (p: Google.Problem) { quiet(); asks.tryEmit(Ask.Tell(explain(p.why))) } } }
+        try { val l = prefs.theirs; val h = this@Brain.voice.hello.getValue(l); val s = (if (voice == Live.PHONE) withContext(work) { this@Brain.voice.speak(h, l) } else null) ?: samples[voice + l] ?: google.speak(h, Live.voice(voice, l)).also { samples[voice + l] = it }; ensureActive(); play(s) } catch (p: Google.Problem) { quiet(); asks.tryEmit(Ask.Tell(explain(p.why))) } } }
     override fun clearTalk() = talk.clear()
     override fun clearHistory() { store.forgetHistory(); talk.clear(); _ui.update { it.copy(history = emptyList()) } }
     fun louder() { audio.setStreamVolume(AudioManager.STREAM_MUSIC, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 7 / 10, 0); refresh() }

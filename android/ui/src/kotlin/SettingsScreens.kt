@@ -94,9 +94,9 @@ import io.github.subhadeeproy3902.speakforme.core.Lang
 }
 
 object Voices {
-    /** Google's voices that suit all these languages, by how they sound. Only women, so that the voice of the phone is always the same kind. */
-    val all = listOf("Native" to "From Kerala for Malayalam, from Bengal for Bengali", "Kore" to "Firm and clear", "Aoede" to "Light", "Leda" to "Young", "Sulafat" to "Warm")
-    fun name(v: String) = if (v == "Native") "Native, no foreign accent" else "$v. ${all.firstOrNull { it.first == v }?.second ?: ""}"
+    /** The phone's own voice first: it is made here in one piece, so it cannot break on the way. Then Google's, by how they sound. Only women, so that the voice of the phone is always the same kind. */
+    val all = listOf("Phone" to "Smoothest. The phone's own voice, no breaks", "Native" to "From Kerala for Malayalam, from Bengal for Bengali", "Kore" to "Firm and clear", "Aoede" to "Light", "Leda" to "Young", "Sulafat" to "Warm")
+    fun name(v: String) = if (v == "Phone") "The phone's own, smoothest" else if (v == "Native") "Native, no foreign accent" else "$v. ${all.firstOrNull { it.first == v }?.second ?: ""}"
 }
 @Composable fun VoiceScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) = Page("Voice", nav, insets) {
     Scroll(insets) {
