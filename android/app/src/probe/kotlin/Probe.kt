@@ -64,6 +64,7 @@ class Probe : BroadcastReceiver() {
         "mics" -> mics(c, a.toIntOrNull() ?: 5)
         "ab" -> ab(c, a)
         "ways" -> ways(c, b, a)
+        "loud" -> loud(c, a)
         "library" -> library(c, a)
         // other words for the translator: "ml|text". Nothing after the bar: the usual ones.
         "guide" -> { val (l, w) = a.split('|', limit = 2); Live.words = if (w.isBlank()) Live.words - l else Live.words + (l to w); b.fresh(); say("guide for $l: ${Live.words[l] ?: "as usual"}") }
@@ -252,6 +253,27 @@ class Probe : BroadcastReceiver() {
             delay(300); say(name); way(); delay(300); on = false; t.join(1_000); r.stop(); r.release(); delay(500)
         }
         say("holes ${Player.holes}")
+    }
+
+    /**
+     * Plays sounds from the app's folder (24 kHz, raw) out of the loudspeaker and records each with the phone's own microphone: "old-1 new-1 @raw-1".
+     * As they are, or with an @ the way the app plays what Google sends: in pieces, through everything that mends and evens it out.
+     */
+    @android.annotation.SuppressLint("MissingPermission") private suspend fun loud(c: Context, a: String) {
+        val dir = c.getExternalFilesDir(null); val rate = 24_000
+        for (name in a.split(' ')) {
+            val b = java.nio.ByteBuffer.wrap(File(dir, name.removePrefix("@") + ".pcm").readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer(); val x = ShortArray(b.remaining()).also { b.get(it) }
+            val r = android.media.AudioRecord(android.media.MediaRecorder.AudioSource.UNPROCESSED, 48_000, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, 96_000); var on = true; r.startRecording()
+            val t = Thread { File(dir, "mic-${name.replace('@', 'a')}.pcm").outputStream().buffered().use { o -> val f = ShortArray(1024); while (on) { val n = r.read(f, 0, 1024); if (n > 0) o.write(ByteArray(n * 2) { (f[it / 2].toInt() shr (it % 2 * 8)).toByte() }) } } }.apply { priority = Thread.MAX_PRIORITY; start() }
+            delay(300)
+            if (name.startsWith("@")) {
+                val done = kotlinx.coroutines.CompletableDeferred<Unit>(); val p = Player("loud", { loudspeaker(it) }, ended = { done.complete(Unit) }, louder = 1.8f); val tight = io.github.subhadeeproy3902.speakforme.core.Tight(rate); val from = now(); var k = 0
+                for (i in x.indices step 6000) { p.say(1, tight.of(x.copyOfRange(i, minOf(x.size, i + 6000))), rate); k++; delay(maxOf(0, from + k * 250L - now())) }; p.finish(1); withTimeoutOrNull(15_000) { done.await() }
+            } else withContext(Dispatchers.IO) {
+                val s = loudspeaker(rate); var i = 0; s.write(ShortArray(rate * 3 / 10), 0, rate * 3 / 10); while (i < x.size) { val n = s.write(x, i, minOf(960, x.size - i)); if (n <= 0) break; i += n }; s.write(ShortArray(rate / 10), 0, rate / 10); delay(500); s.close()
+            }
+            delay(250); on = false; t.join(1_000); r.stop(); r.release(); say("$name played")
+        }
     }
 
     /** Which of the phone's microphone settings hears people best? Records each one, while the laptop plays the same sentence again and again. */

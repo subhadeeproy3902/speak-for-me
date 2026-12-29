@@ -45,7 +45,7 @@ class PlayerTest {
     @Test fun theFirstWordDoesNotCrack() {
         val out = java.util.Collections.synchronizedList(ArrayList<Short>())
         val p = Player("t", { r -> object : Track { val t = Fake(r); override val ahead get() = t.ahead; override fun heard() = t.heard(); override fun close() = t.close(); override fun write(pcm: ShortArray, from: Int, n: Int) = t.write(pcm, from, n).also { k -> for (i in from until from + k) out += pcm[i] } } }, { note("start $it") }, { note("end $it") }, louder = 1.8f)
-        val voice = ShortArray(48_000) { ((if (it < 2400) 200 else 22_000) * kotlin.math.sin(it * .05)).toInt().toShort() }      // a breath, and then a loud word at once
+        val voice = ShortArray(48_000) { ((if (it < 2400) 1_100 else 22_000) * kotlin.math.sin(it * .05)).toInt().toShort() }      // a soft beginning, and then it is loud at once
         for (k in 0 until 8) { p.say(1, voice.copyOfRange(k * 6000, k * 6000 + 6000), 24_000); Thread.sleep(100) }; p.finish(1); wait(6000) { "end 1" in words }
         val a = out.toShortArray(); val first = a.indexOfFirst { it != 0.toShort() }; println("silence before the first word: ${first / 24} ms"); assertTrue("$first", first / 24 >= 140)
         val from = first - 1; val gains = (0 until 48_000 - 480 step 120).mapNotNull { k -> val i = (k until k + 120).maxBy { kotlin.math.abs(voice[it].toInt()) }; if (kotlin.math.abs(voice[i].toInt()) < 150 || k < 480) null else a.getOrElse(from + i) { 0 } / voice[i].toFloat() }
@@ -130,6 +130,24 @@ class PlayerTest {
     @Test fun loudnessFollowsTheSound() { var top = 0f; var last = 1f; val p = Player("l", { Fake(it) }, level = { top = max(top, it); last = it }); p.say(1, sound(100), 24000); p.finish(1); wait { last == 0f && top > 0 }; assertTrue(top in .4f..(.6f)); assertEquals(0f, last) }
 
     /** Google's s and ch at full loudness spat out of a phone's small loudspeaker. The vowels stay as they are. */
+    /** Google's voice ticks with its lips and breathes in before it speaks. Out of a small loudspeaker that is a crackle at the beginning. */
+    @Test fun theVoiceBeginsWithItsFirstWord() {
+        val d = java.util.Random(4); fun ms(n: Int) = n * 24
+        fun hiss(n: Int, loud: Int) = ShortArray(ms(n)) { (d.nextDouble() * 2 * loud - loud).toInt().toShort() }
+        fun word(n: Int) = ShortArray(ms(n)) { (minOf(1.0, it / 200.0) * 14_000 * kotlin.math.sin(2 * Math.PI * 210 * it / 24_000)).toInt().toShort() }
+        fun lead(vararg a: ShortArray): Int { val h = Hand(1.8f); h.at(24_000); for (x in a) h.add(x); return h.lead / 24 }
+        val quiet = ShortArray(ms(40))
+        assertTrue("two ticks", lead(quiet, hiss(5, 900), quiet, hiss(4, 1_200), quiet, word(400)).let { it in 115..129 })
+        assertTrue("breathing in", lead(hiss(5, 1_100), quiet, hiss(250, 250), quiet, word(400)).let { it in 320..335 })
+        assertTrue("an s belongs to the word", lead(quiet, hiss(150, 2_500), word(400)) in 25..40)
+        assertTrue("a soft h, too", lead(quiet, hiss(60, 600), word(400)) in 25..40)
+        assertTrue("and a t with a gap behind it", lead(quiet, hiss(20, 5_000), quiet, quiet, word(400)) in 25..40)
+        assertEquals("nothing in front of it", 0, lead(word(400))); assertEquals("no word yet", 300, lead(hiss(300, 300)))
+        // Nothing of the word itself is lost, and a voice that is only quiet is said all the same.
+        for ((front, least) in listOf(hiss(300, 250) to 390, ShortArray(0) to 390)) { val heard = java.io.ByteArrayOutputStream(); var n = 0; val p = player { r -> object : Track { val t = Fake(r); override val ahead get() = t.ahead; override fun heard() = t.heard(); override fun close() = t.close(); override fun write(pcm: ShortArray, from: Int, k: Int): Int { val w = t.write(pcm, from, k); for (i in from until from + w) if (kotlin.math.abs(pcm[i].toInt()) > 20) n++; return w } } }
+            log.clear(); p.say(7, front + word(400), 24_000); p.finish(7); wait { "end 7" in words }; assertTrue("${n / 24} ms were heard", n / 24 in least..440) }
+        log.clear(); val p = player(); p.say(8, hiss(300, 300), 24_000); p.finish(8); wait { "end 8" in words }; assertTrue("$log", "start 8" in words && at("end 8") - at("start 8") > 250)
+    }
     @Test fun hissIsTurnedDownAndVowelsAreNot() {
         fun tone(hz: Double, loud: Double) = ShortArray(24_000) { (loud * Math.sin(2 * Math.PI * hz * it / 24_000)).toInt().toShort() }
         fun top(a: ShortArray) = a.drop(2_400).maxOf { kotlin.math.abs(it.toInt()) }

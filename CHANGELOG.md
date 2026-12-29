@@ -12,3 +12,4 @@ The first public version.
 - Type, photo, phrases, face to face, big letters to hold up, history (off until you switch it on).
 - Phrases, and typing between English and Malayalam, without the internet. Offline speech for all four languages as a download.
 - Uses your own free Google key, stored encrypted on the phone.
+- The voice starts cleanly with its first word: no ticks or breathing before it, and no scratch where a late bit of Google's voice was mended.

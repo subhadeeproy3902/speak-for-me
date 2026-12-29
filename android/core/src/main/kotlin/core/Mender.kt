@@ -60,9 +60,13 @@ internal class Mender(private val rate: Int) {
             at += h
         }
     }
-    /** Two ways to be certain: an exact copy for 55 ms that gets quieter, or nearly exact for twice as long while it dies away. A beep repeats itself too, but it does not fade. */
+    /**
+     * Three ways to be certain: an exact copy for 55 ms that gets quieter, or nearly exact for twice as long while it dies away, or for 80 ms while it dies away very quickly.
+     * A beep repeats itself too, but it does not fade.
+     */
     private fun close(b: Int): Boolean {
-        val a = when { sharp >= 0 && b - sharp >= least && power(b - w) < power(sharp) * .95f -> sharp; loose >= 0 && b - loose >= least * 2 && power(b - w) < power(loose) * .25f -> loose; else -> return false }
+        val left = if (loose >= 0) power(b - w) / power(loose) else 1f
+        val a = when { sharp >= 0 && b - sharp >= least && power(b - w) < power(sharp) * .95f -> sharp; loose >= 0 && (b - loose >= least * 2 && left < .25f || b - loose >= least * 3 / 2 && left < .15f) -> loose; else -> return false }
         begin = a; end = b; sharp = -1; loose = -1; return true
     }
     private fun power(i: Int): Float { var e = 1f; for (k in i until i + w) e += x[k] * x[k]; return e }
@@ -98,15 +102,23 @@ internal class Mender(private val rate: Int) {
     }
     private fun loud(i: Int): Float { var m = 0f; for (k in i until min(len, i + h)) m = max(m, abs(x[k])); return m }
 
-    /** Goes on with the voice as it was, for as long as it takes to slide over into what comes at `c`, in step with it. */
+    /**
+     * Goes on with the voice as it was, for as long as it takes to slide over into what comes at `c`, in step with it.
+     *
+     * What goes on is the stuck sound itself, brought back to the loudness it had. It used to be one swing, cut out and repeated: each time it began again there was
+     * a small jump, eight to fifteen of them in a row, and that scratched, 10 to 35 dB louder than the voice around it. Google is late most often at the beginning, so that is where it was heard.
+     */
     private fun join(c: Int) {
-        val a = max(begin, out); hand(a); val t = swing
-        fun old(k: Int) = x[a - t + k % t]
-        var best = Float.NEGATIVE_INFINITY; var s = 0
-        for (d in 0 until t) { var m = 0f; for (k in seam / 3 until seam) m += old(d + k) * x[c + k]; if (m > best) { best = m; s = d } }
-        for (k in 0 until s) put(old(k))
-        for (k in 0 until seam) { val g = (.5 - .5 * cos(PI * k / seam)).toFloat(); put(old(s + k) * (1 - g) + x[c + k] * g) }
-        cut += c - a - s; mended++; out = c + seam; at = out; end = -1
+        val a = max(begin, out); hand(a); val t = swing; val n = min(end - a, t + seam); val y = FloatArray(n)
+        fun size(i: Int): Float { var e = 1f; for (k in i until i + t) e += x[k] * x[k]; return sqrt(e / t) }
+        val was = size(a - t); var g = 1f; var next = 0f; for (k in 0 until n) { if (k % t == 0) { if (k > 0) g = next; next = if (a + k + t <= end) min(was / size(a + k), 6f) else g }; y[k] = x[a + k] * (g + (next - g) * (k % t) / t) }
+        // In step: where the two are most alike.
+        val over = min(seam, n - n / 3); var best = -2f; var s = 0
+        for (d in 0 until min(t, n - over + 1)) { var m = 0f; var p = 1f; var q = 1f; for (k in over / 4 until over) { val u = y[d + k]; val v = x[c + k]; m += u * v; p += u * u; q += v * v }; val r = m / sqrt(p * q); if (r > best) { best = r; s = d } }
+        for (k in 0 until s) put(y[k])
+        val like = best.coerceIn(0f, 1f)                                        // two sounds that are not quite alike get quieter where they meet. This much is added again
+        for (k in 0 until over) { val w = (.5 - .5 * cos(PI * k / over)).toFloat(); put((y[s + k] * (1 - w) + x[c + k] * w) / sqrt((1 - w) * (1 - w) + w * w + 2 * w * (1 - w) * like)) }
+        cut += c - a - s; mended++; out = c + over; at = out; end = -1
     }
     /** After it comes a pause: lets the sound die away quickly instead of humming on. */
     private fun fade() {

@@ -95,8 +95,9 @@ class Player(
                         if (!warm(new)) { broken = Piece(voice, null, 0, mine); return }; continue
                     }
                     if (t != null && !warm(t)) { broken = Piece(voice, null, 0, mine); return }
-                    if (hand.size > 0 && t != null && clock() >= awake && (last || hand.size >= rate * need / 1000 || clock() - came > maxOf(still, need * still / cushion)) && (last || clock() - first >= hold)) {
-                        flowing = true; hand.fadeIn(); if (!begun) { begun = true; started(voice) } else if (torn) { holes++; dry++; need = min(need * 2, 2_500) }
+                    val whole = last || clock() - news > gap; val lead = if (begun) 0 else hand.lead                   // what is in front of the first word does not count as voice in hand
+                    if (hand.size > 0 && t != null && clock() >= awake && (whole || lead < hand.size && (hand.size - lead >= rate * need / 1000 || clock() - came > maxOf(still, need * still / cushion))) && (last || clock() - first >= hold)) {
+                        flowing = true; if (lead < hand.size) hand.skip(lead); hand.fadeIn(); if (!begun) { begun = true; started(voice) } else if (torn) { holes++; dry++; need = min(need * 2, 2_500) }
                     } else if (hand.size == 0 && (last || clock() - news > gap)) { if (t == null || !begun) break; level(0f); rest(t) } else Thread.sleep(5)
                     continue
                 }
@@ -154,7 +155,7 @@ internal class Hand(private val louder: Float) {
     private val parts = ArrayDeque<ShortArray>(); private var from = 0; var size = 0; private set
     private var block = 120; var reserve = 240; private set                  // 5 ms, and 10 ms that are kept back to see what comes and to fade out with
     private var gain = 0f; private var rising = 0
-    fun at(rate: Int) { block = rate / 200; reserve = block * 2; gain = 0f; calmer = Calmer(rate) }
+    fun at(rate: Int) { block = rate / 200; reserve = block * 2; gain = 0f; known = -1; calmer = Calmer(rate) }
     private var calmer = Calmer(24_000)
     fun add(pcm: ShortArray) { val a = pcm.copyOf(); soften(a); parts += a; size += a.size }
     private var lastLoud = false; private var zeros = 0
@@ -172,6 +173,21 @@ internal class Hand(private val louder: Float) {
     }
     /** What is left ends quietly, as people do before a pause. */
     val soft: Boolean get() { val a = look(size); for (i in maxOf(0, a.size - block * 3) until a.size) if (kotlin.math.abs(a[i].toInt()) > 700) return false; return true }
+    /**
+     * How many samples there are in front of the first word. Google's voice opens its mouth first: one or two ticks of the lips, or a third of a second of breathing in, and then it speaks.
+     * In a room nobody hears that, but out of a small loudspeaker, turned up, it is a crackle at the beginning (6 of 9 voices, 29 December 2026).
+     * A word is what is loud, or not quite so loud for 30 ms. What hangs together with it belongs to it: the s, the k, the breath of a "kh". Everything, when there is no word yet.
+     */
+    val lead: Int get() {
+        if (size == known) return front; known = size; val a = look(size); val e = IntArray(size / block) { var m = 0; for (i in it * block until it * block + block) m = maxOf(m, kotlin.math.abs(a[i].toInt())); m }
+        val top = e.maxOrNull() ?: 0; if (top < 1_500) { front = size; return size }
+        var on = e.indices.first { i -> e[i] * 100 >= top * 15 || i + 6 <= e.size && (i until i + 6).all { e[it] * 100 >= top * 4 } }
+        while (true) { val before = (maxOf(0, on - 4) until on).firstOrNull { e[it] * 100 >= top * 2 } ?: break; on = before }
+        front = maxOf(0, on * block - reserve); return front
+    }
+    private var known = -1; private var front = 0
+    /** Leaves out the first `n` samples. */
+    fun skip(n: Int) { drop(n); known = -1 }
     fun fadeIn() { rising = reserve; gain = 0f; calmer.reset() }
     /** The loudest sample of what comes in the next `ms`, as far as it is here. */
     private fun ahead(ms: Int): Int { var m = 1; var n = block * ms / 5; var skip = from; for (p in parts) { for (i in skip until minOf(p.size, skip + n)) m = maxOf(m, kotlin.math.abs(p[i].toInt())); n -= p.size - skip; skip = 0; if (n <= 0) break }; return m }

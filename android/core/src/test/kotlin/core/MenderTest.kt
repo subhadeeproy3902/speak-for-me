@@ -32,6 +32,22 @@ class MenderTest {
             val jump = (1 until a.size).maxOf { abs(a[it] - a[it - 1]) }; assertTrue("a crack", (1 until o.size).maxOf { abs(o[it] - o[it - 1]) } < jump * 1.35)
         }
     }
+    /** How loud everything above 9.6 kHz is in 10 ms. A voice has next to nothing there, a crack fills it. */
+    private fun treble(x: ShortArray, at: Int): Double { var s = 0.0; for (i in at until at + 240) { var v = 0.0; for (k in 0..8) v += x[i + k] * high[k]; s += v * v }; return kotlin.math.sqrt(s / 240) }
+    private val high = DoubleArray(9) { k -> val m = k - 4; (if (m == 0) .2 else -sin(.8 * Math.PI * m) / (Math.PI * m)) * (.54 + .46 * kotlin.math.cos(Math.PI * m / 4)) }
+    /** The seam itself used to buzz: one swing was repeated with a small jump every time. It was the scratch at the beginning of the voices, 10 to 35 dB above the voice around it. */
+    @Test fun theSeamDoesNotScratch() {
+        val d = Random(9); val a = voice(1500).map { it + d.nextGaussian() * 900 }.let { v -> ShortArray(v.size) { i -> var s = 0.0; for (k in -6..6) s += v[(i + k).coerceIn(0, v.size - 1)] * (1 + kotlin.math.cos(Math.PI * k / 7)) / 14; s.toInt().toShort() } }       // a little breath, but no treble that a scratch could hide in
+        for (swing in listOf(104.4, 103.7)) for (keep in listOf(.85, .93, .97)) for (at in listOf(9000, 9037, 20_011)) for (ms in listOf(80, 150, 300)) {
+            // As Google does it: a swing is not a whole number of samples, and every one is made from the one before, a little quieter.
+            val h = DoubleArray(at + rate * ms / 1000) { if (it < at) a[it].toDouble() else 0.0 }; val q = kotlin.math.ceil(swing).toInt(); val f = q - swing
+            for (i in at until h.size) { val on = (h[i - q] * (1 - f) + h[i - q + 1] * f) * keep; val w = minOf(1.0, (i - at) / 60.0); h[i] = a[i] * (1 - w) + on * w }
+            val s = ShortArray(h.size) { h[it].toInt().toShort() }; val back = ShortArray(a.size - at) { (a[at + it] * minOf(1.0, it / 240.0)).toInt().toShort() }
+            val (o, m) = mend(s + back, 960); if (m.mended == 0) { assertTrue("$swing $keep $ms was missed", ms < 90); continue }
+            val worst = (2400 until a.size - 500 step 60).maxOf { treble(a, it) }; val here = (at - 600 until at + 2400 step 60).maxOf { treble(o, it) }
+            assertTrue("swing $swing, $keep, $ms ms at $at: the seam is ${here.toInt()}, the voice at most ${worst.toInt()}", here < worst * 1.25)
+        }
+    }
     @Test fun aBeepIsLeftAlone() { val a = ShortArray(rate) { (9000 * sin(2 * Math.PI * 440 * it / rate)).toInt().toShort() }; val (o, m) = mend(a, 960); assertEquals(0, m.mended); assertArrayEquals(a, o); val n = Mender(rate); assertTrue(n.add(a).size > a.size - rate * .15) }
     @Test fun aLongPauseBehindItStays() { val a = voice(1500); val (o, m) = mend(stuck(a, 15_000, 200, 400), 960); assertEquals(1, m.mended); assertTrue("${o.size - a.size}", o.size - a.size > rate * .39) }
     @Test fun stuckAtTheVeryEndItFadesAway() { val a = voice(900); val s = stuck(a, a.size, 300); val (o, m) = mend(s, 960); assertEquals(1, m.mended); assertTrue(o.size < a.size + rate * .1); assertTrue(abs(o.last().toInt()) < 400) }
