@@ -44,7 +44,7 @@ The translation engine in `native/` is built by hand after a change: `KT_LAB=<fo
 
 | Part | Good to know |
 |---|---|
-| Files | `Packs.kt` lists every file with its size and checksum. `hear` 502 MB, `indic-indic` 337 MB, `indic-en` + `en-indic` 525 MB. For tests they can go in by cable: `/sdcard/Android/data/<app id>/files/packs/` |
+| Files | `Packs.kt` lists every file with its size and checksum. `hear` 502 MB, `indic-indic` 337 MB, `indic-en` + `en-indic` 525 MB. For tests they can go in by cable: `/sdcard/Android/data/<app id>/files/packs/` After a fresh installation the folders made by the cable are closed to the app: `chmod 2777` them and start the app again (31 December 2026). |
 | Hearing | `assets/hear/plan.onnx` is a graph of our own that reads the weights of the downloaded encoder and needs less work for the same result |
 | Translating | `native/bridge.cpp` reads the weights straight from the file (memory mapped), so Android can take that memory back and give it again |
 | Fast cores | An app that is not on the screen only gets the four slow cores, unless its threads ask for the fast ones: `native/cores.cpp` |
