@@ -236,7 +236,9 @@ class Talk(
     private fun feed(t: Turn, pcm: ShortArray) { synchronized(turns) { t.audio += pcm; t.samples += pcm.size }; t.by?.audio(t.id, pcm) }
 
     private fun end(t: Turn) {
-        t.ended = t.loudest; if (quiet < 224) t.by?.pause(t.id); t.by?.end(t.id); turn = null; quiet = 0; hot = 0; before.clear()
+        // The next word may have begun in this very moment. The end of the pause goes to whoever speaks next, or "gate" arrives as "ate" (Redmi, 31 December 2026).
+        val rest = min(quiet / 32, 10)
+        t.ended = t.loudest; if (quiet < 224) t.by?.pause(t.id); t.by?.end(t.id); turn = null; quiet = 0; hot = 0; before.clear(); before += t.audio.takeLast(rest)
         if (myTurnUntil > 0) myTurnUntil = 0
         val drowned = front.drowned; show { it.copy(phase = if (loud) Phase.Speaking else Phase.Listening, myTurn = holding, drowned = drowned) }
         if (!t.woken && soon(t)) mouth.expect()

@@ -222,6 +222,16 @@ class TalkTest {
         val s = Stage(this, rules = Talk.Rules(aloud = true)); s.silence(300); s.speech(1000); s.silence(352); s.perhaps(700); s.silence(352); s.speech(900); assertTrue("it cut in: ${s.said}", s.said.isEmpty()); assertEquals("one sentence", 1, s.fed.size)
         s.silence(1300); assertEquals(1, s.said.size)
     }
+    /** The next word began in the moment the sentence was closed: its first sound stayed there, and "gate" arrived as "ate" (Redmi, 31 December 2026, 2 of 2). */
+    @Test fun aNewSentenceBeginsWithThePauseBeforeIt() = runTest {
+        val s = Stage(this); s.silence(300); s.speech(1500); s.silence(512); s.speech(640); s.silence(1500); assertEquals("two sentences", 2, s.fed.size)
+        assertTrue("no pause in front of it: ${s.fed}", s.fed.getValue(2) >= (640 / 32 + 512 / 32 + 9) * 512)
+    }
+    /** But a word is never heard twice: only the pause may be in both. */
+    @Test fun aSentenceCutForItsLengthIsNotRepeated() = runTest {
+        val s = Stage(this); s.silence(320); repeat(30) { s.speech(896); s.silence(96) }; s.silence(1500); assertEquals("two sentences", 2, s.fed.size)
+        val words = 30 * 28 * 512; val all = (320 + 30 * 992 + 1500) / 32 * 512; assertTrue("${s.fed}", s.fed.values.sum() in words..all + 3 * 512)
+    }
     /** A horn, a door: loud, but no voice. */
     @Test fun aNoiseDoesNotKeepTheSentenceOpen() = runTest {
         val s = Stage(this, rules = Talk.Rules(aloud = true)); s.silence(300); s.speech(1500); s.perhaps(1300, sure = .02f); assertEquals(1, s.said.size)
