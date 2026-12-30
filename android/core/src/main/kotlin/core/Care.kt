@@ -84,6 +84,7 @@ internal object Care {
         customer/കസ്റ്റമർ/কাস্টমার/ग्राहक | friend/സുഹൃത്ത്/বন্ধু/दोस्त | manager/മാനേജർ/ম্যানেজার/मैनेजर | police/പോലീസ്/পুলিশ/पुलिस | plan/പ്ലാൻ/প্ল্যান/प्लान
         party/പാർട്ടി/পার্টি/पार्टी | beach/ബീച്ച്/সৈকত/समुद्र तट | ready/തയ്യാർ/তৈরি/तैयार | sorry/ക്ഷമിക്കണം/দুঃখিত/माफ़ कीजिए | thanks/നന്ദി/ধন্যবাদ/धन्यवाद""".split('|').map { it.trim().split('/') }.associateBy { it[0] }
     private val latin = Regex("(?<![\\p{L}\\p{M}.@/-])[A-Za-z]+(?![\\p{L}\\p{M}.@/-]*[@/])")
+    /** An English word that everybody uses in Malayalam too. */ internal fun spelled(w: String) = w in mixed
     fun ownLetters(t: String, l: Lang): String { val k = when (l) { Lang.Ml -> 1; Lang.Bn -> 2; Lang.Hi -> 3; Lang.En -> return t }; return latin.replace(t) { m -> mixed[m.value.lowercase()]?.get(k) ?: m.value } }
 
     // ------------------------------------------------ the sentence itself

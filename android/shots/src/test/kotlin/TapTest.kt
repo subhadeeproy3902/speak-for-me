@@ -32,10 +32,10 @@ class TapTest {
         override fun phrase(p: Phrase) = note("phrase ${p.en}"); override fun reply(p: Phrase) = note("reply ${p.en}"); override fun forget(p: Phrase) = note("forget ${p.en}")
         override fun type(text: String) { note("type $text"); ui = ui.copy(typed = ui.typed.copy(text = text)) }
         override fun turn() = note("turn"); override fun turnUp() = note("turnUp"); override fun sayTyped() = note("sayTyped"); override fun saveTyped() = note("saveTyped")
-        override fun photo(gallery: Boolean) = note("photo $gallery"); override fun prefs(change: (Prefs) -> Prefs) { ui = ui.copy(prefs = change(ui.prefs)) }
-        override fun key(text: String) = note("key $text"); override fun fix(need: Need) = note("fix $need"); override fun pack(id: String, get: Boolean) = note("pack $id $get")
-        override fun sample(voice: String) = note("sample $voice"); override fun clearHistory() = note("clearHistory"); override fun check() = note("check"); override fun link(url: String) = note("link $url")
-        override fun paste() = "AIzaSyA-pasted-from-the-clipboard"
+        override fun prefs(change: (Prefs) -> Prefs) { ui = ui.copy(prefs = change(ui.prefs)) }
+        override fun load() = note("load"); override fun again() = note("again"); override fun fix(need: Need) = note("fix $need"); override fun pack(id: String, get: Boolean) = note("pack $id $get")
+        override fun sample(l: Lang) = note("sample $l"); override fun clearHistory() = note("clearHistory"); override fun check() = note("check"); override fun link(url: String) = note("link $url")
+        override fun paste() = "from the clipboard"
     }
     private fun on(ui: Ui, place: Place = Place.Talk, w: Int = 412, h: Int = 892, text: Float = 1f, dark: Boolean = false, prepare: (Nav) -> Unit = {}, job: ComposeUiTest.(Log, Nav) -> Unit) = runDesktopComposeUiTest(w, h) {
         val log = Log(ui); val nav = Nav().also { it.go(place) }.also(prepare)
@@ -44,7 +44,7 @@ class TapTest {
     }
     private fun ComposeUiTest.text(t: String, part: Boolean = false) = onNodeWithText(t, substring = part)
     private fun ComposeUiTest.icon(t: String) = onNodeWithContentDescription(t)
-    private val phone = Phone(packs = packs()); private val line3 = TalkState(Phase.Listening, talkEn)
+    private val phone = Phone(packs = packs(done = true)); private val new = Phone(mic = false, battery = false, notify = false, packs = packs()); private val line3 = TalkState(Phase.Listening, talkEn)
 
     @Test fun theMainButton() = on(Ui(phone = phone)) { log, _ ->
         icon("Start listening").performClick(); assertEquals(listOf("mic"), log.did); log.did.clear()
@@ -109,10 +109,10 @@ class TapTest {
     }
 
     @Test fun everyPageAndBack() = on(Ui(line3, phone = phone)) { _, nav ->
-        for ((t, p) in listOf("Type" to Place.Type, "Photo" to Place.Photo, "Phrases" to Place.Phrases, "History" to Place.History)) { text(t).performClick(); waitForIdle(); assertEquals(p, nav.here); icon("Back").performClick(); waitForIdle(); assertEquals(Place.Talk, nav.here) }
+        for ((t, p) in listOf("Type" to Place.Type, "Phrases" to Place.Phrases, "History" to Place.History)) { text(t).performClick(); waitForIdle(); assertEquals(p, nav.here); icon("Back").performClick(); waitForIdle(); assertEquals(Place.Talk, nav.here) }
         icon("Face to face").performClick(); waitForIdle(); assertEquals(Place.Face, nav.here); icon("Close face to face").performClick(); waitForIdle()
         icon("Settings").performClick(); waitForIdle(); assertEquals(Place.Settings, nav.here)
-        for ((t, p) in listOf("Voice" to Place.Voice, "Google key" to Place.Key, "Translator" to Place.Offline, "Test the app" to Place.Check, "Phone setup" to Place.Setup, "About and licences" to Place.About)) { text(t).performScrollTo().performClick(); waitForIdle(); assertEquals(p, nav.here); icon("Back").performClick(); waitForIdle(); assertEquals(Place.Settings, nav.here) }
+        for ((t, p) in listOf("Translator" to Place.Offline, "Test the app" to Place.Check, "Phone setup" to Place.Setup, "About and licences" to Place.About)) { text(t).performScrollTo().performClick(); waitForIdle(); assertEquals(p, nav.here); icon("Back").performClick(); waitForIdle(); assertEquals(Place.Settings, nav.here) }
     }
 
     @Test fun everySwitch() = on(Ui(phone = phone), Place.Settings) { log, _ ->
@@ -131,7 +131,7 @@ class TapTest {
         text("Say it").performClick(); icon("Copy").performClick(); icon("Save to phrases").performClick(); assertEquals(listOf("sayTyped", "copy ബസ് എവിടെയാണ്?", "saveTyped"), log.did.takeLast(3))
         onNode(hasClickAction() and hasText("Malayalam") and hasText("English")).performClick(); assertEquals("turn", log.did.last())
         text("Show").performClick(); waitForIdle(); assertEquals(Place.Show, nav.here); icon("Close").performClick(); waitForIdle(); text("Clear").performClick(); assertEquals("type ", log.did.last())
-        waitForIdle(); text("Paste").performClick(); assertTrue(log.did.last().startsWith("type AIza"))
+        waitForIdle(); text("Paste").performClick(); assertTrue(log.did.last().startsWith("type from the"))
     }
 
     @Test fun phrasesAndHelp() = on(Ui(phone = phone), Place.Phrases) { log, nav ->
@@ -150,33 +150,70 @@ class TapTest {
         icon("Delete all").performClick(); waitForIdle(); text("Delete all").performClick(); assertEquals(listOf("clearHistory"), log.did)
     }
 
-    @Test fun addingTheKey() = on(Ui(phone = phone.copy(key = false)), Place.Key) { log, _ ->
-        text("Open Google AI Studio").performClick(); assertEquals("link https://aistudio.google.com/apikey", log.did.last()); text("Save and test").performScrollTo().performClick(); assertEquals(1, log.did.size)      // nothing to save yet
-        text("Paste").performClick(); waitForIdle(); text("Save and test").performClick(); assertEquals("key AIzaSyA-pasted-from-the-clipboard", log.did.last())
-        log.ui = log.ui.copy(key = KeyTry(problem = "Google does not know this key. Copy all of it and paste again.")); waitForIdle(); text("Google does not know this key. Copy all of it and paste again.").assertExists()
+    // ------------------------------------------------ the first start
+
+    private fun ComposeUiTest.page(n: Int) = icon("Page $n of $HELLO_PAGES").assertExists()
+    /** Somebody opens the app for the first time, on Wi-Fi. Every page has one clear button. */
+    @Test fun theFirstStart() = on(Ui(phone = new), Place.Hello) { log, nav ->
+        text("Speak for Me").assertIsDisplayed(); icon("Back").assertDoesNotExist(); text("Get started").performClick(); waitForIdle(); page(2)
+        icon("You speak: Bengali").performClick(); waitForIdle(); assertEquals(Both(Lang.Bn, Lang.Ml), log.ui.prefs.both); icon("The people around you speak: Hindi").performScrollTo().performClick(); waitForIdle(); assertEquals(Both(Lang.Bn, Lang.Hi), log.ui.prefs.both)
+        icon("You speak: Hindi").performScrollTo().performClick(); waitForIdle(); assertEquals("never the same twice", Both(Lang.Hi, Lang.Bn), log.ui.prefs.both); icon("The people around you speak: Malayalam").performScrollTo().performClick(); icon("You speak: English").performScrollTo().performClick(); waitForIdle(); text("Next").performClick(); waitForIdle(); page(3)
+        text("Allow the microphone").performClick(); assertEquals("fix Mic", log.did.last()); log.ui = log.ui.copy(phone = new.copy(mic = true)); waitForIdle(); text("It can hear you").assertIsDisplayed(); text("Next").performClick(); waitForIdle(); page(4)
+        text("Download 1.0 GB").performClick(); assertEquals("load", log.did.last()); log.ui = log.ui.copy(phone = new.copy(mic = true, packs = packs(loading = true))); waitForIdle(); text("210 of 502 MB").assertExists(); text("Next, it keeps loading").performClick(); waitForIdle(); page(5)
+        text("Malayalam").performClick(); text("English").performClick(); assertEquals(listOf("sample Ml", "sample En"), log.did.takeLast(2)); text("Next").performClick(); waitForIdle(); page(6)
+        text("Stay awake").performClick(); assertEquals("fix Battery", log.did.last()); text("Pause button in notifications").performClick(); assertEquals("fix Notify", log.did.last()); text("Later").performClick(); waitForIdle(); page(7)
+        text("Almost ready").assertIsDisplayed(); assertFalse(log.ui.prefs.met); log.ui = log.ui.copy(phone = phone); waitForIdle(); text("Ready").assertIsDisplayed(); text("Start talking").performClick(); waitForIdle(); assertEquals("mic", log.did.last()); assertTrue(log.ui.prefs.met); assertEquals(Place.Talk, nav.here)
     }
+    /** Not everybody says yes to everything. It still ends in an app that can be used, and says what is missing. */
+    @Test fun theFirstStartWithoutAnything() = on(Ui(phone = new), Place.Hello) { log, nav ->
+        for (b in listOf("Get started", "Next", "Later", "Later", "Next", "Later")) { text(b).performClick(); waitForIdle() }; text("Almost ready").assertIsDisplayed(); text("Look around").performClick(); waitForIdle(); assertTrue(log.did.isEmpty()); assertTrue(log.ui.prefs.met); assertEquals(Place.Talk, nav.here); text("The app needs the microphone to hear.").assertIsDisplayed()
+        log.ui = log.ui.copy(phone = new.copy(mic = true)); waitForIdle(); text("Get it").performClick(); waitForIdle(); assertEquals(Place.Hello, nav.here); page(4); icon("Back").performClick(); waitForIdle(); page(3)
+    }
+    @Test fun theDownloadPage() {
+        fun load(ui: Ui, job: ComposeUiTest.(Log, Nav) -> Unit) = on(ui, Place.Hello, prepare = { it.hello = 3 }, job = job)
+        load(Ui(phone = new.copy(net = Net.Mobile))) { log, nav -> text("You are on mobile data. Wi-Fi is better for this much.").assertIsDisplayed(); text("Use mobile data, 1.0 GB").performClick(); waitForIdle(); assertTrue(log.ui.prefs.mobile); assertEquals(listOf("load"), log.did); assertEquals(3, nav.hello) }
+        load(Ui(phone = new.copy(net = Net.Mobile))) { log, nav -> text("Load it when there is Wi-Fi").performClick(); waitForIdle(); assertFalse(log.ui.prefs.mobile); assertEquals(listOf("load"), log.did); assertEquals(4, nav.hello) }
+        load(Ui(phone = new.copy(packs = packs(loading = true, wait = Wait.Wifi)))) { log, _ -> text("Waiting for Wi-Fi. It carries on by itself.").assertIsDisplayed(); text("Use mobile data now").performClick(); assertTrue(log.ui.prefs.mobile) }
+        load(Ui(phone = new.copy(packs = packs(loading = true, wait = Wait.Net)))) { _, _ -> text("There is no internet right now. It carries on by itself.").assertIsDisplayed(); text("Next, it keeps loading").assertIsDisplayed() }
+        load(Ui(phone = new.copy(net = Net.None))) { log, _ -> text("There is no internet right now. You can start it all the same, it begins as soon as there is.").assertExists(); text("Download 1.0 GB").performClick(); assertEquals(listOf("load"), log.did) }
+        load(Ui(phone = new.copy(roomMb = 900))) { log, _ -> text("There is not enough free space: it needs 1.5 GB, and this phone has 900 MB. Delete something big, then come back.").assertExists(); text("Download 1.0 GB").assertDoesNotExist(); text("Later").performClick(); assertTrue(log.did.isEmpty()) }
+        load(Ui(phone = new.copy(packs = packs(failed = true)))) { log, _ -> text("The download stopped. What is there already is kept.").assertExists(); text("Carry on").performClick(); assertEquals(listOf("load"), log.did) }
+        load(Ui(prefs = Prefs(read = Lang.Bn), phone = new)) { _, _ -> text("Malayalam, Bengali, Hindi").assertExists(); text("English").assertDoesNotExist(); text("Download 839 MB").assertExists(); text("The phrases work already.").assertExists() }
+        load(Ui(phone = phone)) { _, _ -> text("The translator is here").assertIsDisplayed(); text("Next").assertIsDisplayed() }
+    }
+    @Test fun theVoicePage() {
+        on(Ui(phone = phone.copy(voice = false)), Place.Hello, prepare = { it.hello = 4 }) { log, _ -> text("Get").performClick(); assertEquals(listOf("fix Voice"), log.did); text("Next").assertIsDisplayed() }
+        on(Ui(phone = phone.copy(mute = true)), Place.Hello, prepare = { it.hello = 4 }) { log, _ -> text("Turn up").performClick(); assertEquals(listOf("turnUp"), log.did) }
+    }
+    @Test fun aWeakPhoneIsWarned() = on(Ui(phone = new.copy(small = true)), Place.Hello) { _, _ -> text("This phone has little memory. It works best when other apps are closed.").performScrollTo().assertIsDisplayed() }
 
     @Test fun downloadsAndSetup() {
-        on(Ui(phone = phone), Place.Offline) { log, _ -> icon("Download Hearing").performClick(); log.ui = log.ui.copy(phone = phone.copy(packs = packs(loading = true))); waitForIdle(); icon("Stop the download").performClick(); log.ui = log.ui.copy(phone = phone.copy(packs = packs(done = true))); waitForIdle(); icon("Delete Hearing").performClick(); assertEquals(listOf("pack hear true", "pack hear false", "pack hear false"), log.did); text("Never use the internet").performClick(); assertTrue(log.ui.prefs.offlineOnly) }
-        on(Ui(phone = Phone(mic = false, key = false, voice = false, battery = false, notify = false, xiaomi = true, packs = packs())), Place.Setup) { log, nav ->
-            text("Finish the two steps first").performScrollTo().performClick(); assertTrue(log.did.isEmpty()); for ((t, n) in listOf("Microphone" to Need.Mic, "Stay awake" to Need.Battery, "Pause button in notifications" to Need.Notify, "Malayalam voice for offline" to Need.Voice, "Autostart" to Need.Autostart)) { text(t).performScrollTo().performClick(); assertEquals("fix $n", log.did.last()) }
-            log.ui = log.ui.copy(phone = phone); waitForIdle(); text("Start talking").performScrollTo().performClick(); waitForIdle(); assertEquals("mic", log.did.last()); assertEquals(Place.Talk, nav.here)
+        on(Ui(phone = phone.copy(packs = packs())), Place.Offline) { log, _ -> icon("Download Hearing").performClick(); text("Download all, 1.0 GB").performScrollTo().performClick(); log.ui = log.ui.copy(phone = phone.copy(packs = packs(loading = true))); waitForIdle(); icon("Stop the download").let { onAllNodesWithContentDescription("Stop the download").onFirst().performClick() }; text("Use mobile data too").performScrollTo().performClick(); assertTrue(log.ui.prefs.mobile)
+            log.ui = log.ui.copy(phone = phone); waitForIdle(); icon("Delete Hearing").performClick(); assertEquals(listOf("pack hear true", "load", "pack hear false", "pack hear false"), log.did) }
+        on(Ui(phone = new.copy(voice = false, xiaomi = true)), Place.Setup) { log, nav ->
+            for ((t, n) in listOf("Microphone" to Need.Mic, "Stay awake" to Need.Battery, "Pause button in notifications" to Need.Notify, "Malayalam" to Need.Voice, "Autostart" to Need.Autostart)) { text(t).performScrollTo().performClick(); assertEquals("fix $n", log.did.last()) }
+            text("English").performScrollTo().performClick(); assertEquals("sample En", log.did.last()); text("Show the introduction again").performScrollTo().performClick(); waitForIdle(); assertEquals(Place.Hello, nav.here); page(1)
         }
-        on(Ui(phone = phone), Place.Voice) { log, _ -> text("From Kerala for Malayalam, from Bengal for Bengali").assertIsDisplayed(); assertEquals("Phone", log.ui.prefs.voice); icon("Hear Leda").performClick(); assertEquals("sample Leda", log.did.last()); text("Leda").performClick(); assertEquals("Leda", log.ui.prefs.voice); for (man in listOf("Charon", "Puck", "Orus", "Achird", "My own voice")) text(man).assertDoesNotExist() }
+        on(Ui(phone = new), Place.Setup) { _, nav -> text("Translator").performClick(); waitForIdle(); assertEquals(Place.Offline, nav.here) }
         on(Ui(phone = phone), Place.Check) { log, _ -> text("Start the test").performClick(); assertEquals(listOf("check"), log.did) }
-        on(Ui(phone = phone), Place.Photo) { log, _ -> text("Take a photo").performClick(); text("Gallery").performClick(); assertEquals(listOf("photo false", "photo true"), log.did) }
     }
 
     @Test fun whatIsWrongIsSaid() {
         fun says(ui: Ui, words: String, button: String?, then: (Log, Nav) -> Unit = { _, _ -> }) = on(ui) { log, nav -> text(words).assertIsDisplayed(); if (button != null) text(button).performClick(); waitForIdle(); then(log, nav) }
         says(Ui(phone = phone.copy(mic = false)), "The app needs the microphone to hear.", "Allow") { l, _ -> assertEquals(listOf("fix Mic"), l.did) }
-        says(Ui(phone = phone.copy(key = false)), "One step left before it can translate.", "Set up") { _, n -> assertEquals(Place.Setup, n.here) }
-        says(Ui(line3.copy(trouble = Trouble.BadKey), phone = phone), "Google did not accept your key.", "Check it") { _, n -> assertEquals(Place.Key, n.here) }
-        says(Ui(line3.copy(trouble = Trouble.NoInternet), phone = phone), "No internet. Phrases and typing still work.", null); says(Ui(line3.copy(trouble = Trouble.NoInternet), phone = phone.copy(packs = packs(done = true))), "No internet. The phone translates on its own.", null)
-        says(Ui(line3.copy(trouble = Trouble.NoInternet), Prefs(read = Lang.Hi), phone), "No internet. The phrases still work.", null)
-        says(Ui(line3.copy(trouble = Trouble.Limit), phone = phone), "Google says: too many requests. Try again in a minute.", null); says(Ui(line3.copy(missed = true), phone = phone), "I didn't catch that. Please say it once more.", null); says(Ui(line3.copy(missed = true, drowned = true), phone = phone), "It is loud here. Hold the phone close to whoever is speaking.", null)
+        says(Ui(phone = new.copy(mic = true)), "One step left: the translator has to come onto this phone.", "Get it") { _, n -> assertEquals(Place.Hello, n.here); assertEquals(3, n.hello) }
+        says(Ui(phone = phone.copy(packs = packs(loading = true))), "The translator is loading, 20%. Typing already works.", "See") { _, n -> assertEquals(Place.Offline, n.here) }
+        says(Ui(prefs = Prefs(read = Lang.Hi), phone = phone.copy(packs = packs(loading = true, wait = Wait.Wifi))), "The translator waits for Wi-Fi. The phrases already work.", "See")
+        says(Ui(phone = phone.copy(broken = true)), "The translator could not start. Close other apps, then try again.", "Try again") { l, _ -> assertEquals(listOf("again"), l.did) }
+        says(Ui(phone = phone.copy(waking = true)), "Getting the translator ready, a few seconds. You can already talk.", null)
+        says(Ui(line3.copy(lines = talkEn.take(2)), phone = phone.copy(voice = false)), "This phone has no Malayalam voice. Show them the screen, or get the voice.", "Get it") { l, _ -> assertEquals(listOf("fix Voice"), l.did) }
+        says(Ui(line3.copy(missed = true), phone = phone), "I didn't catch that. Please say it once more.", null); says(Ui(line3.copy(missed = true, drowned = true), phone = phone), "It is loud here. Hold the phone close to whoever is speaking.", null)
         says(Ui(line3.copy(phase = Phase.Off), phone = phone.copy(call = true)), "You are on a call. It listens again when the call ends.", null)
         says(Ui(line3, phone = phone.copy(blocked = true)), "Another app is using the microphone.", null); says(Ui(line3, phone = phone.copy(mute = true)), "The sound is low. They may not hear the phone.", "Turn up") { l, _ -> assertEquals(listOf("turnUp"), l.did) }
+    }
+    /** Malayalam in English letters is shown the way it was read, and a sentence that failed has no buttons that make no sense. */
+    @Test fun readingEnglishLetters() = on(Ui(typed = Typed("evide pokunnu", Lang.Ml, Lang.En, "Where are you going?", sure = false, read = "എവിടെ പോകുന്നു"), phone = phone), Place.Type) { log, _ ->
+        text("I read: എവിടെ പോകുന്നു").assertIsDisplayed(); text("Say it").assertIsDisplayed(); log.ui = log.ui.copy(typed = Typed("xyz", Lang.En, Lang.Ml, "I could not make sense of this. Try other words.", failed = true)); waitForIdle(); text("I could not make sense of this. Try other words.").assertIsDisplayed(); text("Say it").assertDoesNotExist(); icon("Copy").assertDoesNotExist()
     }
 
     // ------------------------------------------------ every screen, also on a small phone with big letters

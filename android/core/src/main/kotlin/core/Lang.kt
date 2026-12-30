@@ -40,7 +40,7 @@ data class Both(val mine: Lang = Lang.En, val theirs: Lang = Lang.Ml) {
     fun theirs(l: Lang) = Both(if (l == mine) theirs else mine, l)
 
     /**
-     * Whose language this is. Google sometimes hears a third one, then it belongs to whoever speaks something closer to it: next to Malayalam everything
+     * Whose language this is. Sometimes a third one is heard, then it belongs to whoever speaks something closer to it: next to Malayalam everything
      * else is the other person, next to English every Indian language is. Null when that says nothing, such as English words between Hindi and Bengali.
      */
     fun who(l: Lang): Who? = when {
@@ -50,10 +50,5 @@ data class Both(val mine: Lang = Lang.En, val theirs: Lang = Lang.Ml) {
         Lang.En in this -> if (theirs == Lang.En) Who.Me else Who.Them
         else -> null
     }
-    /**
-     * Which language these words are. The letters are right more often than the name Google gives them: on 29 December 2026 it called "Can I come and see it" Bengali.
-     * Only when nobody here speaks English, English letters may spell anything, and the name counts.
-     */
-    fun lang(text: String, called: Lang?): Lang? { val l = Lang.ofScript(text); return if (l != null && (l != Lang.En || l in this)) l else called ?: l }
     operator fun contains(l: Lang) = l == mine || l == theirs
 }

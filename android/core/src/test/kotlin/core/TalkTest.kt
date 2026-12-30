@@ -23,29 +23,26 @@ class TalkTest {
         val fed = HashMap<Long, Int>()
         var speaking: Long? = null
         var who = Who.Them
-        var fails = false
         lateinit var talk: Talk
         /** What they say, and whether it is heard once more when they pause. */ var theirs = "എവിടെ പോകുന്നു"; var again = false; var mine = "Where is the bus"; val woken = ArrayList<Long>()
         val whispered = ArrayList<Long>(); var buds = false; val finished = ArrayList<Long>()
-        /** Google sends no voice. */ var dumb = false; /** The phone has no voice. */ var voiceless = false; /** Milliseconds the phone needs to make a voice. */ var slow = 0L; val whole = ArrayList<Int>(); val google = ArrayList<Int>(); val asked = ArrayList<Pair<String, Lang>>()
+        /** Milliseconds until the loudspeaker makes a sound. */ var warm = 0L; var stopped = 0
+        /** The words come without a voice. */ var dumb = false; val asked = ArrayList<Pair<String, Lang>>()
         val mouth = object : Mouth {
             override val ear get() = buds
             override fun expect() { woken += scope.currentTime }
             override fun whisper(pcm: ShortArray, rate: Int) { whispered += scope.currentTime }
             private val next = ArrayDeque<Long>()             // one voice after the other, like the real loudspeaker
-            private fun start(turn: Long) { speaking = turn; said += turn to scope.currentTime; talk.voiceStarted(turn); scope.backgroundScope.launch { delay(1500); if (speaking == turn) { speaking = null; talk.voiceEnded(turn); next.removeFirstOrNull()?.let(::start) } } }
-            override fun sayWhole(turn: Long, pcm: ShortArray, rate: Int) { whole += pcm.size; play(turn) }
-            override fun say(turn: Long, pcm: ShortArray, rate: Int) { google += pcm.size; play(turn) }
-            private fun play(turn: Long) { if (speaking == null) start(turn) else if (speaking != turn && turn !in next) next += turn }
+            private fun start(turn: Long) { speaking = turn; val k = stopped; scope.backgroundScope.launch { if (warm > 0) { delay(warm); if (k != stopped) return@launch }; said += turn to scope.currentTime; talk.voiceStarted(turn); delay(1500); if (speaking == turn) { speaking = null; talk.voiceEnded(turn); next.removeFirstOrNull()?.let(::start) } } }
+            override fun say(turn: Long, pcm: ShortArray, rate: Int) { if (speaking == null) start(turn) else if (speaking != turn && turn !in next) next += turn }
             override fun finish(turn: Long) { finished += turn }
-            override fun stop() { val w = next.toList(); next.clear(); speaking?.let { speaking = null; talk.voiceEnded(it) }; w.forEach { talk.voiceEnded(it) } }
+            override fun stop() { stopped++; val w = next.toList(); next.clear(); speaking?.let { speaking = null; talk.voiceEnded(it) }; w.forEach { talk.voiceEnded(it) } }
         }
-        inner class Fake(override val alone: Boolean = false) : Interpreter {
+        inner class Fake : Interpreter {
             val dropped = HashSet<Long>()
             override fun begin(turn: Long, only: Who?) {
                 val me = only ?: who; fed[turn] = 0
                 scope.backgroundScope.launch {
-                    if (fails && !alone) { delay(300); talk.on(Interpreter.Out.Failed(turn, Trouble.NoInternet)); return@launch }
                     delay(lag)
                     if (turn in dropped) return@launch
                     talk.on(Interpreter.Out.Heard(turn, me, if (me == Who.Me) "Where is the bus" else theirs, if (me == Who.Me) Lang.En else Lang.Ml))
@@ -60,10 +57,11 @@ class TalkTest {
             override fun drop(turn: Long) { dropped += turn }
             override fun close() {}
         }
-        val live = Fake(); val phone = Fake(alone = true)
-        init { talk = Talk(scope.backgroundScope, { scope.currentTime }, mouth, { delay(40); done }, { rules }, { live }, { if (it === live) phone else null }, { "Where is the bus?" }, { t, l -> asked += t to l; delay(slow); if (voiceless) null else Sound(ShortArray(2400), 24000) }) ; talk.start(); talk.watch() }
+        val phone = Fake()
+        init { talk = Talk(scope.backgroundScope, { scope.currentTime }, mouth, { delay(40); done }, { rules }, { phone }, { "Where is the bus?" }, { t, l -> asked += t to l; Sound(ShortArray(2400), 24000) }) ; talk.start(); talk.watch() }
         suspend fun speech(ms: Int) = play(ms, loudFrame, .95f)
         suspend fun silence(ms: Int) = play(ms, stillFrame, .02f)
+        /** Loud enough, but the detector is not sure what it is. */ suspend fun perhaps(ms: Int, sure: Float = .15f) = play(ms, loudFrame, sure)
         private suspend fun play(ms: Int, f: ShortArray, p: Float) = repeat(ms / 32) { talk.frame(f, p); delay(32) }
         val lines get() = talk.state.value.lines
     }
@@ -82,45 +80,21 @@ class TalkTest {
             val f = Front(); repeat(100) { f.of(noise(30.0), .8f, false) }; f.begin(); repeat(90) { i -> f.of(noise(if (i % 25 < 3) 30.0 else 30 + above + d.nextGaussian() * 2), .95f, true) }; repeat(20) { f.of(noise(30.0), .8f, true) }; assertEquals("$above dB above the place", loud, f.drowned)
         }
     }
+    /** The microphone of a real phone in a quiet room: nothing at all between the words, the first word at 79 dB, the next ones at 60. */
+    @Test fun softWordsAfterALoudOneAreNoSilence() {
+        val d = java.util.Random(7); fun noise(db: Double) = ShortArray(512) { (d.nextGaussian() * Math.pow(10.0, db / 20)).toInt().coerceIn(-32768, 32767).toShort() }
+        val f = Front(); repeat(100) { f.of(ShortArray(512), .02f, false) }; f.begin(); repeat(20) { f.of(noise(78.0), .95f, true) }; repeat(6) { f.of(ShortArray(512), .1f, true) }; var ok = 0; repeat(40) { if (f.of(noise(60.0), .9f, true)) ok++ }; assertTrue("$ok of 40", ok >= 37)
+    }
     @Test fun inAQuietRoomASoftVoiceCountsToo() {
         val f = Front(); val d = java.util.Random(6); fun noise(db: Double) = ShortArray(512) { (d.nextGaussian() * Math.pow(10.0, db / 20)).toInt().toShort() }
         repeat(100) { f.of(noise(18.0), .02f, false) }; var ok = 0; repeat(60) { if (f.of(noise(38 + d.nextGaussian() * 4), .9f, true)) ok++ }; assertTrue("$ok of 60", ok >= 57)
     }
 
-    /** Seen on 29 December 2026: Google sent the words and no voice at all. Then the phone says them itself. */
+    /** They only read when it was translated, and now they want to hear it: the words are there, the voice is not. */
     @Test fun wordsWithoutAVoiceAreSaidByThePhone() = runTest {
         val s = Stage(this); s.who = Who.Me; s.dumb = true; s.silence(500); s.speech(1500); s.silence(3000); assertEquals(1, s.said.size); assertEquals(listOf("ബസ് എവിടെ" to Lang.Ml), s.asked); assertEquals(Voice.Said, s.talk.state.value.lines.single().voice)
     }
-    /** Google's voice breaks, its words do not. So the phone says them itself, and nothing of Google's voice may reach the loudspeaker. */
-    @Test fun thePhonesOwnVoiceSaysGooglesWords() = runTest {
-        for (me in listOf(Who.Me, Who.Them)) {
-            val s = Stage(this, Talk.Rules(aloud = true, own = true)); s.who = me; s.slow = 300; s.silence(500); s.speech(1500); s.silence(3500)
-            assertEquals(listOf(if (me == Who.Me) "ബസ് എവിടെ" to Lang.Ml else "Where are you going" to Lang.En), s.asked); assertEquals(1, s.said.size); assertEquals(listOf(2400), s.whole); assertTrue(s.google.isEmpty())
-            assertEquals(1, s.finished.size); assertEquals(Voice.Said, s.lines.single().voice); assertEquals(Phase.Listening, s.talk.state.value.phase)
-        }
-    }
-    /** The first sentence is made while the rest is still coming in. Every word is said once, in the right order, and "that was all" comes once, after the last bit. */
-    @Test fun aLongAnswerIsSaidBitByBit() = runTest {
-        val s = Stage(this, Talk.Rules(own = true)); s.who = Who.Me; s.dumb = true; s.slow = 400; s.silence(500); s.speech(1500); s.silence(100); val id = s.lines.single().id
-        // the made-up translator has said "ബസ് എവിടെ" by now. Google goes on with the same sentence, piece by piece
-        for (x in listOf("ബസ് എവിടെ?", "ബസ് എവിടെ? ഇന്ന് വൈകും, ട്രെയിൻ", "ബസ് എവിടെ? ഇന്ന് വൈകും, ട്രെയിൻ 10.30ന് വരും. ഗേറ്റ്", "ബസ് എവിടെ? ഇന്ന് വൈകും, ട്രെയിൻ 10.30ന് വരും. ഗേറ്റ് തുറക്കുമോ")) { s.talk.on(Interpreter.Out.Said(id, Who.Me, x)); s.silence(160) }
-        s.silence(4000); assertEquals(listOf("ബസ് എവിടെ?", "ഇന്ന് വൈകും, ട്രെയിൻ 10.30ന് വരും.", "ഗേറ്റ് തുറക്കുമോ"), s.asked.map { it.first }); assertEquals(3, s.whole.size); assertEquals(1, s.finished.size); assertEquals(1, s.said.size)
-    }
-    /** No voice for this language on the phone: then Google's is better than silence. */
-    @Test fun withoutAPhoneVoiceGooglesIsUsed() = runTest {
-        val s = Stage(this, Talk.Rules(own = true)); s.who = Who.Me; s.voiceless = true; s.silence(500); s.speech(1500); s.silence(3500)
-        assertEquals(1, s.said.size); assertTrue(s.whole.isEmpty()); assertEquals(listOf(2400), s.google); assertEquals(Voice.Said, s.lines.single().voice)
-    }
-    /** What Google complains about is kept for the log, but never the key. */
-    @Test fun theKeyIsNeverWrittenDown() {
-        Live.complain(429, 0, "You exceeded your quota.\n  key=abc123&x=1 AIzaSyD-EXAMPLE_ONLY end"); assertEquals("429 0 You exceeded your quota. (key)&x=1 (key) end", Live.complaint)
-    }
-    @Test fun whereTheVoiceTakesABreath() {
-        fun cut(s: String, from: Int = 0) = s.substring(from, Talk.Bits.end(s, from))
-        assertEquals("I will be late today,", cut("I will be late today, the train")); assertEquals("", cut("Yes, I need")); assertEquals("", cut("It costs 3,500 rupees")); assertEquals("", cut("It costs 8.")); assertEquals("It costs 8.5 rupees.", cut("It costs 8.5 rupees. And"))
-        assertEquals("", cut("Pay Rs. 500 to")); assertEquals("", cut("Room No. 5 is")); assertEquals("No.", cut("No. I need")); assertEquals("Yes.", cut("Yes. I need")); assertEquals("আজ আমার দেরি হবে।", cut("আজ আমার দেরি হবে। গেটটা")); assertEquals("One. Two.", cut("One. Two. Three")); assertEquals("", cut("One. Two, or three and four, and", 4)); assertEquals("OK.", cut("OK. So")); assertEquals("", cut(""))
-    }
-    /** Google had more to say after all, in many pieces. "That was all" may only be said once more, not after every piece: each time the loudspeaker was switched off and on. */
+    /** More comes after all, in many pieces. "That was all" may only be said once more, not after every piece: each time the loudspeaker was switched off and on. */
     @Test fun morePiecesAreOneVoice() = runTest {
         val s = Stage(this); s.who = Who.Me; s.silence(500); s.speech(1500); s.silence(2500); val id = s.said.single().first; val before = s.finished.count { it == id }
         repeat(6) { s.talk.on(Interpreter.Out.Voice(id, Who.Me, ShortArray(6000), 24000)); s.silence(256) }; assertEquals(before, s.finished.count { it == id })
@@ -214,10 +188,6 @@ class TalkTest {
         s.silence(700); assertEquals(1, s.said.size)
     }
 
-    @Test fun whenTheInternetFailsThePhoneTakesOver() = runTest {
-        val s = Stage(this); s.fails = true; s.who = Who.Me; s.silence(300); s.speech(2000); s.silence(2000)
-        assertEquals(1, s.said.size); assertEquals("ബസ് എവിടെ", s.lines.single().said)
-    }
 
     /** An interpreter who is not sure still says it. Silence would leave both waiting. The screen says that it may be wrong. */
     @Test fun anUnsureTranslationIsSpokenAndMarked() = runTest {
@@ -243,6 +213,23 @@ class TalkTest {
         val s = Stage(this, lag = 1700); s.who = Who.Me; s.silence(300); s.speech(1000); s.silence(576); s.speech(1500); assertTrue("${s.said}", s.said.isEmpty()); s.silence(1300); assertEquals(1, s.said.size); s.silence(1600); assertEquals(listOf(1L, 2L), s.said.map { it.first })
     }
 
+    /** The phone has decided to speak, the loudspeaker is waking up, and they go on. It used to be deaf from that moment on: half of the sentence was gone (heard on a real phone, 31 December 2026). */
+    @Test fun whoGoesOnAtTheLastMomentIsHeard() = runTest {
+        val s = Stage(this, rules = Talk.Rules(aloud = true), lag = 300); s.warm = 300; s.silence(300); s.speech(1500); s.silence(864); assertTrue("${s.said}", s.said.isEmpty()); s.speech(1500); assertTrue("it talked over them: ${s.said}", s.said.isEmpty())
+        s.silence(1400); assertEquals(listOf(1L), s.said.map { it.first }); s.silence(3500); assertEquals(listOf(1L, 2L), s.said.map { it.first }); assertTrue("${s.lines}", s.lines.size == 2 && s.lines.all { it.voice == Voice.Said }); assertTrue(s.fed.getValue(2) > 1500 * 16); assertEquals(Phase.Listening, s.talk.state.value.phase)
+    }
+    @Test fun wordsAfterAPauseCountBeforeTheDetectorIsSure() = runTest {
+        val s = Stage(this, rules = Talk.Rules(aloud = true)); s.silence(300); s.speech(1000); s.silence(352); s.perhaps(700); s.silence(352); s.speech(900); assertTrue("it cut in: ${s.said}", s.said.isEmpty()); assertEquals("one sentence", 1, s.fed.size)
+        s.silence(1300); assertEquals(1, s.said.size)
+    }
+    /** A horn, a door: loud, but no voice. */
+    @Test fun aNoiseDoesNotKeepTheSentenceOpen() = runTest {
+        val s = Stage(this, rules = Talk.Rules(aloud = true)); s.silence(300); s.speech(1500); s.perhaps(1300, sure = .02f); assertEquals(1, s.said.size)
+    }
+    /** But in a crowd it must not wait for ever. */
+    @Test fun itGivesWayOnlyOnce() = runTest {
+        val s = Stage(this, rules = Talk.Rules(aloud = true), lag = 300); s.warm = 300; s.silence(300); s.speech(1500); s.silence(864); repeat(12) { s.speech(400); s.silence(864) }; assertTrue("${s.said}", s.said.isNotEmpty() && s.said.first().second < 12_000)
+    }
     @Test fun sayAgainWorksWhileItSpeaks() = runTest {
         val s = Stage(this); s.who = Who.Me; s.silence(300); s.speech(1500); s.silence(1200); assertEquals(1, s.said.size); s.talk.again(s.lines.single().id); s.silence(100); assertEquals(2, s.said.size); assertEquals(Phase.Speaking, s.talk.state.value.phase)
         s.silence(1900); assertEquals(Phase.Listening, s.talk.state.value.phase); s.talk.again(s.lines.single().id); s.silence(300); s.talk.hush(); s.silence(300); assertEquals(3, s.said.size); assertEquals(Phase.Listening, s.talk.state.value.phase)

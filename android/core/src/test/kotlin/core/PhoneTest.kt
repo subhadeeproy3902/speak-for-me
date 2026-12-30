@@ -21,7 +21,7 @@ import kotlin.math.abs
 
 /** The numbers handed to the speech models must be the same as in the original Python code. */
 class SoundTest {
-    /** On a real phone people a step away came in 15 dB too quiet, and Google left their words out. */
+    /** On a real phone people a step away came in 15 dB too quiet, and their words were left out. */
     @Test fun quietPeopleAreTurnedUp() {
         val dice = java.util.Random(5)
         fun db(a: ShortArray) = 10 * kotlin.math.log10(a.sumOf { it * it.toDouble() } / a.size + 1)
@@ -37,7 +37,7 @@ class SoundTest {
         run(400.0, 100.0).let { (_, hum) -> assertTrue("noise stays: $hum", hum < 42) }
         run(9000.0, 3.0).let { (talk, _) -> assertTrue("$talk", talk < 80) }
     }
-    @Test fun googlesSilenceIsNotPlayed() {
+    @Test fun silenceAroundAVoiceIsNotPlayed() {
         fun quiet(ms: Int) = ShortArray(24 * ms) { (it % 7).toShort() }
         fun loud(ms: Int) = ShortArray(24 * ms) { (if (it / 40 % 2 == 0) 4000 else -4000).toShort() }
         fun play(vararg parts: ShortArray): Int { val all = parts.reduce { a, b -> a + b }; val t = Tight(24_000); var i = 0; var n = 0; val dice = java.util.Random(7); while (i < all.size) { val k = minOf(all.size - i, 1 + dice.nextInt(3000)); n += t.of(all.copyOfRange(i, i + k)).size; i += k }; return n / 24 }
@@ -53,7 +53,7 @@ class SoundTest {
         for (hz in listOf(95, 120, 150, 180, 210, 250, 300)) assertTrue("$hz: ${pitch(voice(hz))}", pitch(voice(hz)) in hz * 95 / 100..hz * 105 / 100)
         assertEquals(0, pitch(Sound(ShortArray(24_000), 24_000))); assertEquals(0, pitch(Sound(ShortArray(100), 24_000)))
         val people = System.getenv("KT_LAB")?.let { File("$it/flr/genders.txt") }?.takeIf { it.exists() } ?: return            // recordings of real people, when they are on this computer
-        val found = people.readLines().map { it.split('\t') }.map { (f, g) -> g to pitch(Google.wav(File(f).readBytes())) }
+        val found = people.readLines().map { it.split('\t') }.map { (f, g) -> g to pitch(wav(File(f).readBytes())) }
         println("pitch of real people: " + found.groupBy({ it.first }, { it.second }).map { "${it.key} ${it.value.sorted()}" })
         assertTrue(found.count { (g, hz) -> (hz >= 165) == (g == "FEMALE") } >= found.size * 85 / 100)
     }
@@ -102,10 +102,6 @@ class WordsTest {
         Native.close(engine); tidy(); assertTrue("the files stay open for ever", files.all { it.get() == null })
         val e = TinyEngine.open(map("mlen.bin"), map("mlen.spm"))!!
         assertTrue(e.translate("നന്ദി", 1, 1).isNotEmpty()); e.close(); e.close(); assertTrue(e.translate("നന്ദി", 1, 1).isEmpty()); assertEquals(-99f, e.score("a", "b"))
-    }
-    @Test fun everydaySentences() {
-        val w = words(); val lab = System.getenv("KT_LAB"); assumeTrue(File("$lab/mt/ml.txt").exists())
-        for ((file, from, to) in listOf(Triple("ml.txt", Lang.Ml, Lang.En), Triple("en.txt", Lang.En, Lang.Ml))) for (l in File("$lab/mt/$file").readLines().filter { it.isNotBlank() }) { val o = w.translate(l, from, to)!!; println("${if (o.sure) "  " else "? "}$l  =>  ${o.text}${if (to == Lang.Ml) "  =>  " + w.translate(o.text, Lang.Ml, Lang.En)!!.text else ""}") }
     }
     @Test fun rules() {
         val w = words()
@@ -161,7 +157,7 @@ class PhoneTest {
     }
     @Test fun theFirstSentenceDoesNotWaitForTheOthers() = runBlocking {
         val d = Desk(words = listOf("one. two. three"), voice = { t, _ -> delay(if ("one" in t) 20 else 300); Sound(ShortArray(900), 16000) }); d.p.begin(1, Who.Me); d.say(1, 1000); d.p.pause(1); d.p.end(1); delay(200); assertEquals(1, d.all<Interpreter.Out.Voice>().size); assertTrue(d.all<Interpreter.Out.Done>().isEmpty())
-        d.over(); val v = d.all<Interpreter.Out.Voice>(); assertEquals(3, v.size); assertEquals(listOf(900, 900 + 2560, 900 + 2560), v.map { it.pcm.size }); assertTrue(v.all { it.whole }); assertTrue(d.got.last() is Interpreter.Out.Done); assertEquals("[one.] [two.] [three]", d.said)
+        d.over(); val v = d.all<Interpreter.Out.Voice>(); assertEquals(3, v.size); assertEquals(listOf(900, 900 + 2560, 900 + 2560), v.map { it.pcm.size }); assertTrue(d.got.last() is Interpreter.Out.Done); assertEquals("[one.] [two.] [three]", d.said)
     }
     @Test fun noiseIsNotTranslated() = runBlocking {
         for ((trust, word) in listOf(.3f to "guess", .9f to "")) { val d = Desk(words = listOf(word), trust = trust); d.p.begin(1, null); d.say(1, 4000); d.p.pause(1); d.p.end(1); d.over(); assertEquals(1, d.got.size); assertTrue(d.got[0] is Interpreter.Out.Done) }

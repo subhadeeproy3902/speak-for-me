@@ -34,14 +34,6 @@ class PlayerTest {
     private fun sound(ms: Int, rate: Int = 24000) = ShortArray(rate * ms / 1000) { 3000 }
     private fun wait(ms: Long = 3000, until: () -> Boolean) { val end = now() + ms; while (!until() && now() < end) Thread.sleep(5) }
 
-    /** A voice made on the phone goes out as it is. The repair looks for a swing that repeats and fades, and a long "aaah" does just that. */
-    @Test fun aWholeVoiceIsNotRepaired() {
-        fun played(whole: Boolean): Int { val n = java.util.concurrent.atomic.AtomicInteger(); val done = java.util.concurrent.CountDownLatch(1)
-            val p = Player("w", { r -> object : Track { val t = Fake(r); override val ahead get() = t.ahead; override fun heard() = t.heard(); override fun close() = t.close(); override fun write(pcm: ShortArray, from: Int, n0: Int) = t.write(pcm, from, n0).also { k -> n.addAndGet((from until from + k).count { pcm[it].toInt() !in -2..2 }) } } }, ended = { done.countDown() })
-            val a = ShortArray(30_000) { i -> val fade = if (i < 9000) 1.0 else if (i < 15_000) Math.pow(.9, (i - 9000) / 120.0) else 1.0; val k = i % 120; ((9000 * kotlin.math.sin(2 * Math.PI * k / 120) + 4000 * kotlin.math.sin(6 * Math.PI * k / 120)) * fade).toInt().toShort() }
-            p.say(1, a, 24_000, whole); p.finish(1); done.await(6, java.util.concurrent.TimeUnit.SECONDS); return n.get() }
-        val whole = played(true); val mended = played(false); println("whole ${whole / 24} ms, repaired ${mended / 24} ms"); assertTrue("$whole", whole > 28_000); assertTrue("$mended", mended < whole - 1_200)
-    }
     @Test fun startsAtOnceAndEndsWhenTheLastSoundWasHeard() {
         val p = player(); val t = now() - from; p.say(1, sound(200), 24000); p.say(1, sound(300), 24000); p.finish(1); wait { "end 1" in words }
         assertEquals(listOf("start 1", "closed", "end 1"), words); assertTrue(at("start 1") - t < 260); assertTrue("${at("end 1") - t}", at("end 1") - t in 660..950)
@@ -60,21 +52,6 @@ class PlayerTest {
         val from = first - 1; val gains = (0 until 48_000 - 480 step 120).mapNotNull { k -> if (top(voice, k) < 150 || k < 480 || k in 2_280..2_400) null else top(a, from + k) / top(voice, k).toFloat() }      // the blocks where the soft and the loud part meet cannot be measured
         val worst = gains.zipWithNext { x, y -> kotlin.math.abs(y / x - 1) }.max(); println("the loudness changes by at most ${(worst * 100).toInt()}% in 5 ms"); assertTrue("$worst", worst < .06); assertTrue(a.maxOf { kotlin.math.abs(it.toInt()) } <= 23_100)
     }
-    /** "too bad to hear if the network is glitching": pieces that come late, again and again. It breaks off once at most, then it waits until it has more, and the next voice is careful from the start. */
-    @Test fun onABadNetworkItWaitsLonger() {
-        val dice = java.util.Random(5); val before = Player.holes; val p = player(gap = 5000)
-        fun bad(v: Long, from: Long) { var late = 0L; for (i in 0 until 24) { late = maxOf(0, late - 60); if (i % 6 == 5) late = 1300L + dice.nextInt(300); val due = from + i * 250 + late; Thread.sleep(maxOf(0, due - now())); p.say(v, sound(250), 24_000) }; p.finish(v); wait(12_000) { "end $v" in words } }
-        bad(1, now()); val one = Player.holes - before; bad(2, now()); val two = Player.holes - before - one; println("bad network: the first voice broke off $one times, the second $two times")
-        assertTrue("$one", one <= 2); assertEquals(0, two); assertEquals(1, words.count { it == "start 1" }); assertEquals(1, words.count { it == "start 2" })
-    }
-    /** A voice on a network that stumbles all the time. Every sentence stands still for 1.4 s in the middle of a word. Only the first one may break off. */
-    @Test fun onAnInternetThatAlwaysStumblesOnlyTheFirstVoiceBreaks() {
-        val before = Player.holes; val p = player(gap = 5000); val breaks = ArrayList<Int>()
-        for (v in 1L..5L) { val was = Player.holes; repeat(4) { p.say(v, sound(250), 24_000) }; Thread.sleep(1_400); repeat(4) { p.say(v, sound(250), 24_000) }; p.finish(v); wait(6000) { "end $v" in words }; breaks += Player.holes - was }
-        println("an internet that always stumbles: breaks per voice $breaks"); assertTrue("$breaks", breaks[0] <= 1 && breaks.drop(1).all { it == 0 }); assertEquals(breaks.sum(), Player.holes - before)
-        // and when it is good again, the wait goes away
-        var t = 0L; for (v in 6L..9L) { t = now() - from; p.say(v, sound(1000), 24_000); p.finish(v); wait(6000) { "end $v" in words } }; assertTrue("$log", at("start 9") - t < 260)
-    }
     @Test fun soundThatArrivesInPiecesIsOneVoice() { val p = player(); repeat(6) { p.say(1, sound(60), 24000); Thread.sleep(110) }; p.finish(1); wait { "end 1" in words }; Thread.sleep(100); assertEquals(1, words.count { it == "start 1" }); assertEquals(1, words.count { it == "end 1" }) }
     /** 29 December 2026: after every sentence the phone was deaf for as long as it had just spoken, and a pause in the middle became that long too. */
     @Test fun afterALongVoiceItIsDoneAtOnce() { val p = player(); val t = now() - from; p.say(1, sound(2500), 24000); p.finish(1); wait(8000) { "end 1" in words }; assertTrue("$log", at("end 1") - t in 2450..2850) }
@@ -88,26 +65,16 @@ class PlayerTest {
     @Test fun aLoudspeakerThatDoesNotCountStillEnds() { val p = player { Fake(it, broken = true) }; p.say(1, sound(300), 24000); p.finish(1); wait { "end 1" in words }; assertTrue("$log", at("end 1") in 290..900) }
     @Test fun noLoudspeakerOrABrokenOne() { var p = player { null }; p.say(1, sound(300), 24000); wait { "end 1" in words }; assertTrue("end 1" in words); p = player { Fake(it, fails = true) }; repeat(5) { p.say(2, sound(300), 24000); Thread.sleep(15) }; wait { "end 2" in words }; Thread.sleep(80); assertEquals(1, words.count { it == "end 2" })
         p.finish(2); p.say(2, sound(300), 24000); p.finish(2); wait { words.count { it == "end 2" } == 2 }; assertEquals("asking again is a new try", 2, words.count { it == "end 2" }) }
-    /** What the real Google does: words, a pause, words, and every piece early or late. Nobody may hear a piece break off. */
-    @Test fun aVoiceThatComesInBitsNeverBreaksOff() {
-        val heard = ArrayList<Short>(); var dry = 0
-        val p = player(gap = 3000) { r -> object : Track { val t = Fake(r); private var n = 0L; override val ahead get() = t.ahead; override fun heard() = t.heard(); override fun close() = t.close()
-            override fun write(pcm: ShortArray, from: Int, n: Int): Int {
-                if (this.n > 0 && t.heard() >= this.n) { dry++; repeat(2400) { heard.add(0) } }
-                val k = t.write(pcm, from, n); this.n += k; for (i in from until from + k) heard.add(pcm[i]); return k
-            }
-        } }
-        val dice = java.util.Random(3); var wave = 0
-        fun piece() = ShortArray(6000) { (6000 * kotlin.math.sin(wave++ * .05)).toInt().toShort() }
-        val t = now()
-        fun pause(ms: Int) { Thread.sleep(max(0, t + ms - now())) }
-        for (i in 0 until 8) { pause(i * 250 + dice.nextInt(230)); p.say(1, piece(), 24000) }                              // each up to 0.23 s late
-        for (i in 0 until 4) { pause(3800 + i * 250); p.say(1, piece(), 24000) }; p.finish(1); wait(9000) { "end 1" in words }     // and a pause of nearly two seconds in the middle
-        val a = heard.toShortArray(); var jump = 0; for (i in 1 until a.size) jump = max(jump, kotlin.math.abs(a[i] - a[i - 1])); println("in bits: ran dry $dry times, biggest jump $jump, began after ${at("start 1")} ms")
-        assertTrue("jump of $jump", jump < 400); assertTrue("${a.size}", a.count { it != 0.toShort() } > 12 * 6000 * .98)          // all of it. In between there is silence, which keeps the loudspeaker awake
-       ; assertTrue("ran dry $dry times", dry <= 1); assertEquals(1, words.count { it == "start 1" })
+    /** "OK." is said at once, and does not wait for the sentence behind it. That one comes late here: a pause between two sentences, nothing breaks off, nothing is lost. */
+    @Test fun aShortSentenceDoesNotWaitForTheNext() {
+        val heard = java.util.Collections.synchronizedList(ArrayList<Short>()); val before = Player.holes
+        val p = player(gap = 3000) { r -> object : Track { val t = Fake(r); override val ahead get() = t.ahead; override fun heard() = t.heard(); override fun close() = t.close(); override fun write(pcm: ShortArray, from: Int, n: Int) = t.write(pcm, from, n).also { k -> for (i in from until from + k) heard += pcm[i] } } }
+        /** Like a spoken sentence: it begins and ends softly. */
+        fun sentence(ms: Int) = ShortArray(24 * ms) { i -> val e = minOf(1.0, i / 1800.0, (24 * ms - i) / 1800.0); (6000 * e * e * kotlin.math.sin(i * .05)).toInt().toShort() }
+        val t = now() - from; p.say(1, sentence(300), 24_000); Thread.sleep(1_500); p.say(1, sentence(1_000), 24_000); p.say(1, sentence(700), 24_000); Thread.sleep(2_400); p.say(1, sentence(400), 24_000); p.finish(1); wait(6_000) { "end 1" in words }
+        val a = heard.toShortArray(); var jump = 0; for (i in 1 until a.size) jump = max(jump, kotlin.math.abs(a[i] - a[i - 1])); val loud = a.count { kotlin.math.abs(it.toInt()) > 60 }; val sent = listOf(300, 1_000, 700, 400).sumOf { sentence(it).count { v -> kotlin.math.abs(v.toInt()) > 60 } }
+        println("began after ${at("start 1") - t} ms, biggest jump $jump, $loud of $sent loud samples"); assertTrue("${at("start 1") - t}", at("start 1") - t < 170); assertTrue("$jump", jump < 330); assertTrue("$loud of $sent", loud > sent * .98); assertEquals("nothing broke off", before, Player.holes); assertEquals(listOf("start 1", "closed", "end 1"), words)
     }
-    /** Louder, but never cut off at the top: that is what crackles. */
     /** Seen in the phone's log on 29 December 2026: start, stop, start, stop, eight times in one sentence, 6000 samples each time. That was the crackling. */
     @Test fun oneVoiceOneLoudspeaker() {
         var opened = 0; val p = player(gap = 3000) { opened++; Fake(it) }
@@ -117,7 +84,7 @@ class PlayerTest {
         for (v in listOf(2, 2, 2, 3, 2, 3, 2, 2, 3, 2)) { p.say(v.toLong(), sound(250), 24000); Thread.sleep(200) }; p.finish(2); p.finish(3); wait(8000) { "end 3" in words }
         assertEquals("$log", listOf("start 2", "closed", "end 2", "start 3", "closed", "end 3"), words); assertEquals(2, opened); assertTrue("$log", at("end 2") - at("start 2") in 1700..2100)
     }
-    /** Seen on the phone: 4268, 4377, 4463, 4530, 0, 0, 0. Google dropped its voice in the middle of a word, and it cracked. */
+    /** Seen on the phone: 4268, 4377, 4463, 4530, 0, 0, 0. The voice dropped in the middle of a word, and it cracked. */
     @Test fun aWordThatBreaksOffIsLetDownGently() {
         fun tone(n: Int) = ShortArray(n) { (9000 * kotlin.math.sin(2 * Math.PI * 200 * (it + 30) / 24000)).toInt().toShort() }
         for (cut in listOf(6000, 5000, 6005, 11900)) {                        // exactly where two pieces meet, inside a piece, just after a joint
@@ -141,7 +108,7 @@ class PlayerTest {
         class T : Track { val f = Fake(24_000); @Volatile var closed = 0; override val wait get() = 260L; override val ahead get() = f.ahead; override fun heard() = f.heard(); override fun write(pcm: ShortArray, from: Int, n: Int) = f.write(pcm, from, n); override fun close() { closed++; f.close() } }
         val all = java.util.concurrent.CopyOnWriteArrayList<T>(); val at = java.util.concurrent.ConcurrentHashMap<Long, Long>(); val over = java.util.concurrent.CopyOnWriteArrayList<Long>()
         val p = Player("awake", { T().also { t -> all += t } }, { at[it] = System.nanoTime() }, { over += it }, louder = 1.8f)
-        fun late(v: Long): Long { val t = System.nanoTime(); p.say(v, sound(300), 24_000, whole = true); p.finish(v); wait(3_000) { v in over }; return (at.getValue(v) - t) / 1_000_000 }
+        fun late(v: Long): Long { val t = System.nanoTime(); p.say(v, sound(300), 24_000); p.finish(v); wait(3_000) { v in over }; return (at.getValue(v) - t) / 1_000_000 }
         val cold = late(1); p.expect(24_000); Thread.sleep(400); val warm = late(2); println("first word after $cold ms, awake after $warm ms"); assertTrue("$cold", cold >= 255); assertTrue("$warm", warm < 80); assertEquals("one loudspeaker for each voice", 2, all.size); wait(1_000) { all.all { it.closed == 1 } }
         p.expect(24_000); p.expect(24_000); wait(5_000) { all.size == 3 && all[2].closed == 1 }; assertEquals(3, all.size)                      // nobody spoke after all
         p.expect(24_000); Thread.sleep(100); p.stop(); wait(1_000) { all.size == 4 && all[3].closed == 1 }                                      // stopped
@@ -154,8 +121,7 @@ class PlayerTest {
     }
     @Test fun loudnessFollowsTheSound() { var top = 0f; var last = 1f; val p = Player("l", { Fake(it) }, level = { top = max(top, it); last = it }); p.say(1, sound(100), 24000); p.finish(1); wait { last == 0f && top > 0 }; assertTrue(top in .4f..(.6f)); assertEquals(0f, last) }
 
-    /** Google's s and ch at full loudness spat out of a phone's small loudspeaker. The vowels stay as they are. */
-    /** Google's voice ticks with its lips and breathes in before it speaks. Out of a small loudspeaker that is a crackle at the beginning. */
+    /** Some voices tick with their lips and breathe in before they speak. Out of a small loudspeaker that is a crackle at the beginning. */
     @Test fun theVoiceBeginsWithItsFirstWord() {
         val d = java.util.Random(4); fun ms(n: Int) = n * 24
         fun hiss(n: Int, loud: Int) = ShortArray(ms(n)) { (d.nextDouble() * 2 * loud - loud).toInt().toShort() }

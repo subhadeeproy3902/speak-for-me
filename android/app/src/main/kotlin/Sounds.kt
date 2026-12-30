@@ -17,7 +17,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import androidx.core.content.edit
-import io.github.subhadeeproy3902.speakforme.core.Google
 import io.github.subhadeeproy3902.speakforme.core.Lang
 import io.github.subhadeeproy3902.speakforme.core.Mouth
 import io.github.subhadeeproy3902.speakforme.core.Player
@@ -25,6 +24,7 @@ import io.github.subhadeeproy3902.speakforme.core.Sound
 import io.github.subhadeeproy3902.speakforme.core.Track
 import io.github.subhadeeproy3902.speakforme.core.pitch
 import io.github.subhadeeproy3902.speakforme.core.tight
+import io.github.subhadeeproy3902.speakforme.core.wav
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -42,10 +42,11 @@ class Mic(private val audio: AudioManager, private val blocked: (Boolean) -> Uni
     val on get() = run != null
     companion object {
         /**
-         * The setting for phone calls: the phone turns distant voices up by itself. Measured on a Redmi with a voice from the laptop, 2026-12-29: 58-60 dB,
-         * and 8 of 8 sentences heard. The one made for speech recognition does not touch the sound: 28-37 dB, and 3 of 8.
+         * The setting for speech recognition gives the sound as it is. It is quiet, but [Near] turns it up. The one for phone calls is loud, and seemed better at first (29 December 2026,
+         * when there was no [Near]). But its noise filter cuts soft words out and leaves zeros behind. Six sentences out of a loudspeaker on a Redmi, 31 December 2026:
+         * as it is, all six were heard and answered after 0.8 to 1.05 s. For phone calls: five, most of them with words missing, answered after 0.8 to 4 s.
          */
-        @Volatile var source = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        @Volatile var source = MediaRecorder.AudioSource.VOICE_RECOGNITION
     }
     @SuppressLint("MissingPermission") fun open() {
         if (run != null) return
@@ -80,7 +81,7 @@ class Mic(private val audio: AudioManager, private val blocked: (Boolean) -> Uni
  * and at full power the small loudspeaker broke up in the first quarter of a second of a loud sentence (2 of 2 recordings; at 8 of 15 none of 4; 29 December 2026).
  * "Media" is not it either: there the phone's own microphone heard a burst of noise at the beginning and the end, 4 times out of 4.
  */
-private fun speech() = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+internal fun speech(): AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
 /** One way for sound to leave the phone. */
 private class Out(private val rate: Int, to: AudioDeviceInfo?) : Track {
@@ -124,7 +125,6 @@ class Speaker(private val audio: AudioManager, started: (Long) -> Unit, ended: (
     private val loud = Player("speaker", { Out(it, own()) }, started, ended, level, louder = 1.8f)
     private val quiet = Player("earbuds", { rate -> audio.buds()?.let { Out(rate, it) } }, gap = 1500)
     override fun say(turn: Long, pcm: ShortArray, rate: Int) = loud.say(turn, pcm, rate)
-    override fun sayWhole(turn: Long, pcm: ShortArray, rate: Int) = loud.say(turn, pcm, rate, whole = true)
     override fun finish(turn: Long) = loud.finish(turn)
     override fun expect() = loud.expect(24_000)
     override fun stop() { loud.stop(); quiet.stop() }
@@ -176,7 +176,7 @@ class PhoneVoice(private val app: Context) {
         try {
             synchronized(this) { waiting[f.name] = w; if (runCatching { tts.voice = v; tts.synthesizeToFile(text, Bundle(), f, f.name) }.getOrNull() != TextToSpeech.SUCCESS) return null }
             if (withTimeoutOrNull(8_000) { w.await() } != true || f.length() < 100) return null
-            return Google.wav(f.readBytes())
+            return wav(f.readBytes())
         } finally { waiting.remove(f.name); f.delete() }
     }
 }

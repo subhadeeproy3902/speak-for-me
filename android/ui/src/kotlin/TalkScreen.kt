@@ -67,7 +67,6 @@ import io.github.subhadeeproy3902.speakforme.core.Money
 import io.github.subhadeeproy3902.speakforme.core.Phase
 import io.github.subhadeeproy3902.speakforme.core.Phrases
 import io.github.subhadeeproy3902.speakforme.core.TalkState
-import io.github.subhadeeproy3902.speakforme.core.Trouble
 import io.github.subhadeeproy3902.speakforme.core.Voice
 import io.github.subhadeeproy3902.speakforme.core.Who
 
@@ -206,17 +205,16 @@ private fun Modifier.offsetStart() = this.graphicsLayer { translationX = -10.dp.
 @Composable private fun Notice(ui: Ui, nav: Nav, does: Does) {
     val c = Look.colors; val t = ui.talk
     data class N(val icon: ImageVector, val text: String, val button: String? = null, val does: () -> Unit = {})
-    val alone = ui.hearsAlone
     val n = when {
         !ui.phone.mic -> N(Icons.mic, "The app needs the microphone to hear.", "Allow") { does.fix(Need.Mic) }
-        t.notReady || !ui.ready -> N(Icons.download, "One step left before it can translate.", "Set up") { nav.go(Place.Setup) }
-        ui.phone.waking && ui.hearsAlone -> N(Icons.mic, "Getting the translator ready, a few seconds. You can already talk.")
+        ui.loading != null -> N(Icons.download, when { ui.needs.any { it.wait == Wait.Wifi } -> "The translator waits for Wi-Fi."; ui.needs.any { it.wait == Wait.Net } -> "The translator waits for the internet."; else -> "The translator is loading, ${(ui.loading!! * 100).toInt()}%." } + if (ui.typesAlone) " Typing already works." else " The phrases already work.", "See") { nav.go(Place.Offline) }
+        !ui.knows -> N(Icons.download, "One step left: the translator has to come onto this phone.", "Get it") { nav.hello(3) }
+        ui.phone.broken -> N(Icons.warn, "The translator could not start. Close other apps, then try again.", "Try again") { does.again() }
+        ui.phone.waking -> N(Icons.mic, "Getting the translator ready, a few seconds. You can already talk.")
         ui.phone.call && t.phase == Phase.Off -> N(Icons.mic, "You are on a call. It listens again when the call ends.")
-        t.trouble == Trouble.BadKey -> N(Icons.key, "Google did not accept your key.", "Check it") { nav.go(Place.Key) }
-        t.trouble == Trouble.Limit -> N(Icons.warn, if (alone) "Google says: too many requests. The phone translates on its own." else "Google says: too many requests. Try again in a minute.")
-        t.trouble != null -> N(Icons.offline, if (alone) "No internet. The phone translates on its own." else if (ui.typesAlone) "No internet. Phrases and typing still work." else "No internet. The phrases still work.", if (alone) null else "Phrases") { nav.go(Place.Phrases) }
         ui.phone.blocked && t.phase != Phase.Off -> N(Icons.mic, "Another app is using the microphone.")
         ui.phone.mute && t.phase != Phase.Off -> N(Icons.speaker, "The sound is low. They may not hear the phone.", "Turn up") { does.turnUp() }
+        !ui.phone.voice && t.phase != Phase.Off && t.lines.lastOrNull()?.let { it.who == Who.Me && it.said.isNotBlank() } == true -> N(Icons.speaker, "This phone has no ${ui.prefs.theirs.english} voice. Show them the screen, or get the voice.", "Get it") { does.fix(Need.Voice) }
         t.drowned && t.phase != Phase.Off -> N(Icons.warn, "It is loud here. Hold the phone close to whoever is speaking.")
         t.missed -> N(Icons.mic, "I didn't catch that. Please say it once more.")
         t.only != null -> N(Icons.swap, if (t.only == Who.Me) "Only you are speaking now, in ${ui.prefs.read.english}." else "Only they are speaking now, in ${ui.prefs.theirs.english}.", "Both") { does.side(null) }
@@ -238,7 +236,6 @@ private fun Modifier.offsetStart() = this.graphicsLayer { translationX = -10.dp.
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) { Listen(ui, level, does, Modifier.weight(1f).fillMaxHeight()); Hear(ui, does) }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
             Tool(Icons.keyboard, "Type", Modifier.weight(1f)) { nav.go(Place.Type) }
-            Tool(Icons.camera, "Photo", Modifier.weight(1f)) { nav.go(Place.Photo) }
             Tool(Icons.phrases, "Phrases", Modifier.weight(1f)) { nav.go(Place.Phrases) }
             Tool(Icons.history, "History", Modifier.weight(1f)) { nav.go(Place.History) }
         }

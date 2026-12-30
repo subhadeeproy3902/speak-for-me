@@ -115,7 +115,7 @@ fun pitch(sound: Sound): Int {
 fun Sound.tight() = Sound(Tight(rate).of(pcm), rate)
 
 /**
- * Google's live voice never stops: before, between and after the words it sends silence, seconds of it. Played as it comes, the answer
+ * Some voices have seconds of silence before, between and after the words. Played as it comes, the answer
  * starts late and the app stays deaf long after the last word. This lets the words through and keeps only short pauses.
  */
 class Tight(rate: Int) {
@@ -141,7 +141,7 @@ class Tight(rate: Int) {
 }
 
 /**
- * Turns the microphone up for people who stand a step or two away or speak softly. Google takes quiet speech for background and leaves it out.
+ * Turns the microphone up for people who stand a step or two away or speak softly. Quiet speech is taken for background and left out.
  * Loud speech stays as it is, and in a noisy place nothing is turned up, because the noise would come along.
  */
 class Near {
@@ -172,13 +172,25 @@ class Front {
     /** The people around are nearly as loud as the speaker. Half of the letters are then wrong, and no filter helps (measured with four), only holding the phone closer.
      *  In a quiet room the speaker is 40 dB above the place, in a canteen 22 to 28, in a market where only the speaker next to you can be understood 9 to 19. */
     val drowned get() = peak - place < CLOSE
+    /** What sounds right now stands out clearly from the place. */
+    val clear get() = now - place >= CLEAR
     /** 32 ms of sound, how sure the detector is that it is speech, and whether somebody is in the middle of a sentence. */
     fun of(f: ShortArray, sure: Float, talking: Boolean): Boolean {
         var sum = 0.0; for (v in f) sum += v * v.toDouble(); last[n % 3] = 10 * log10(sum / max(1, f.size) + 1); n++
         now = last.take(min(n, 3)).average(); place = min(now, place + .08)                  // everybody stops between words, and then the place itself can be heard. It rises by 2.5 dB a second
-        val yes = now >= place + ABOVE && (!talking || now >= top - BELOW)
+        // In a crowd only what is nearly as loud as the speaker is the speaker. In a quiet place soft words count too: some microphones make the first word loud and the next ones
+        // 20 dB softer. They were taken for silence then, and the sentence was cut in the middle (Redmi, 31 December 2026).
+        val yes = now >= place + ABOVE && (!talking || now >= top - ((top - place) / 2).coerceIn(BELOW, SOFT))
         top -= .064; if (sure > .5f) top = max(top, now); if (yes && talking) peak = max(peak, now)
         return yes
     }
-    companion object { const val ABOVE = 7.0; const val BELOW = 14.0; const val CLOSE = 20.0 }
+    companion object { const val ABOVE = 7.0; const val BELOW = 14.0; const val SOFT = 22.0; const val CLEAR = 12.0; const val CLOSE = 20.0 }
+}
+
+/** The sound in a WAV file with 16 bits and one channel. Android's voices do not always write down how long it is, then it goes to the end of the file. */
+fun wav(b: ByteArray): Sound {
+    fun int(i: Int) = (b[i].toInt() and 255) or (b[i + 1].toInt() and 255 shl 8) or (b[i + 2].toInt() and 255 shl 16) or (b[i + 3].toInt() shl 24)
+    var from = 0; var to = b.size; var rate = 24_000
+    if (b.size > 44 && b.decodeToString(0, 4) == "RIFF") { var i = 12; while (i + 8 <= b.size) { val id = b.decodeToString(i, i + 4); val n = int(i + 4); if (id == "fmt ") rate = int(i + 12); if (id == "data") { from = i + 8; to = if (n <= 0) b.size else minOf(b.size, from + n); break }; i += 8 + n + (n and 1) } }
+    return Sound(ShortArray((to - from) / 2) { ((b[from + 2 * it].toInt() and 255) or (b[from + 2 * it + 1].toInt() shl 8)).toShort() }, rate)
 }

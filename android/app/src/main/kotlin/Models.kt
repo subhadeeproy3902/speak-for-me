@@ -14,18 +14,27 @@ import java.nio.channels.FileChannel
 internal fun options(threads: Int, spin: Boolean = false) = OrtSession.SessionOptions().apply { setIntraOpNumThreads(threads); setInterOpNumThreads(1); setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT); addConfigEntry("session.intra_op.allow_spinning", if (spin) "1" else "0"); if (spin) addConfigEntry("session.force_spinning_stop", "1") }
 internal val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment().also { runCatching { it.setTelemetry(false) } } }   // no reports to Microsoft; its sender is also taken out in the manifest
 
-/** Notices when somebody talks (Silero VAD). One call for every 512 samples, in order. */
+/**
+ * Notices when somebody talks (Silero VAD). One call for every 512 samples, in order.
+ * It remembers what it heard, and silence confuses that memory: many microphones give nothing but zeros between two sentences, and after a few seconds of them it
+ * no longer noticed people who began to talk. So it starts afresh after every half second without a voice. On two recordings from a Redmi it then noticed 93 and 90 percent of
+ * the speech instead of 83 and 52, and still took no noise for speech (31 December 2026).
+ */
 class SpeechDetector(model: ByteArray) {
     constructor(app: Context) : this(app.assets.open("vad.onnx").use { it.readBytes() })
     private val s = env.createSession(model, options(1))
-    private val x = FloatArray(576); private val h = FloatArray(128); private val c = FloatArray(128); private val one = longArrayOf(1, 1, 128)
+    private val x = FloatArray(576); private val h = FloatArray(128); private val c = FloatArray(128); private val one = longArrayOf(1, 1, 128); private var still = 0
     fun of(pcm: ShortArray): Float {
+        if (still >= 16) { still = 0; h.fill(0f); c.fill(0f) }
+        return look(pcm).also { still = if (it < .3f) still + 1 else 0 }
+    }
+    private fun look(pcm: ShortArray): Float {
         x.copyInto(x, 0, 512, 576); for (i in 0 until 512) x[64 + i] = pcm[i] / 32768f
         OnnxTensor.createTensor(env, FloatBuffer.wrap(x), longArrayOf(1, 576)).use { a -> OnnxTensor.createTensor(env, FloatBuffer.wrap(h), one).use { b -> OnnxTensor.createTensor(env, FloatBuffer.wrap(c), one).use { d ->
             s.run(mapOf("input" to a, "h" to b, "c" to d)).use { r -> (r[1] as OnnxTensor).floatBuffer.get(h); (r[2] as OnnxTensor).floatBuffer.get(c); return (r[0] as OnnxTensor).floatBuffer.get(0) }
         } } }
     }
-    fun reset() { x.fill(0f); h.fill(0f); c.fill(0f) }
+    fun reset() { still = 0; x.fill(0f); h.fill(0f); c.fill(0f) }
 }
 
 /** Tells a finished sentence from a thinking pause, by the melody of the voice (Smart Turn). */

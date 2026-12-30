@@ -20,12 +20,14 @@ class Fetch(http: OkHttpClient, private val rest: Long = 2_000) {
     class Part(val name: String, val url: String, /** As downloaded. */ val bytes: Long, /** sha256 in hex, or md5 in base64. */ val check: String)
     private val http = http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build()
 
-    /** Ends when the file is there and complete. Files ending in .gz are unpacked. */
-    suspend fun get(p: Part, to: File, progress: (Long) -> Unit = {}) {
+    /** It may not go on right now, for example because the Wi-Fi is gone. What is there stays. */
+    class Paused : IOException("paused")
+    /** Ends when the file is there and complete. Files ending in .gz are unpacked. `may` is asked all the time whether the internet may be used. */
+    suspend fun get(p: Part, to: File, may: () -> Boolean = { true }, progress: (Long) -> Unit = {}) {
         var tries = 0
         while (!to.exists()) {
             val before = loading(to).length()
-            try { runInterruptible(Dispatchers.IO) { load(p, loading(to), progress); check(p, loading(to)); place(p, loading(to), to) } } catch (e: IOException) {
+            try { runInterruptible(Dispatchers.IO) { load(p, loading(to), progress, may); check(p, loading(to)); place(p, loading(to), to) } } catch (e: Paused) { throw e } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
                 if (loading(to).length() > before) tries = 0          // it moved forward, so keep going
                 if (++tries > 4) throw e
@@ -33,15 +35,16 @@ class Fetch(http: OkHttpClient, private val rest: Long = 2_000) {
             }
         }
     }
-    private fun load(p: Part, f: File, progress: (Long) -> Unit) {
+    private fun load(p: Part, f: File, progress: (Long) -> Unit, may: () -> Boolean) {
         if (f.length() > p.bytes) f.delete()
         if (f.length() == p.bytes) return
+        if (!may()) throw Paused()
         http.newCall(Request.Builder().url(p.url).header("Range", "bytes=${f.length()}-").header("Accept-Encoding", "identity").build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("${r.code}")
             RandomAccessFile(f, "rw").use { out ->
                 if (r.code == 206) out.seek(out.length()) else out.setLength(0)      // some servers start from the beginning again
                 val b = ByteArray(1 shl 16); val s = r.body.byteStream(); var shown = 0L
-                while (true) { val n = s.read(b); if (n < 0) break; out.write(b, 0, n); if (out.filePointer - shown > 700_000) { shown = out.filePointer; progress(shown) } }
+                while (true) { val n = s.read(b); if (n < 0) break; out.write(b, 0, n); if (out.filePointer - shown > 700_000) { shown = out.filePointer; progress(shown); if (!may()) throw Paused() } }
             }
         }
         if (f.length() != p.bytes) throw IOException("${f.length()} of ${p.bytes}")

@@ -37,35 +37,27 @@ Made for living in a place whose language you do not speak: the landlord, the bu
 - **Nobody has to press anything.** It hears by the language who is speaking, waits until the sentence is over, and says it in the other language.
 - **It works on the phone itself, without limits.** After one download, hearing, translating and speaking need no internet, no key and no account, and nothing you say leaves the phone.
 - **Quick.** On the test phone the voice starts about 0.6 to 1.6 seconds after the last word.
-- **A voice that does not break.** The phone makes it itself, in one piece, with an Indian voice for each language: a woman's, when the phone has one. Google's voices from Kerala, Bengal and so on can be chosen in the settings.
+- **A voice that does not break.** The phone makes it itself, in one piece, with an Indian voice for each language: a woman's, when the phone has one.
 - **You can check what was said for you:** the words, how Malayalam sounds in English letters, and what it means when translated back.
 - **Prices stand out,** so you do not miss the important number.
 - **For noisy places:** it follows the voice closest to the phone, and tells you when it is too loud to understand anybody. Hold the button while you speak, and only you are heard.
-- **Also:** type, translate a photo of a sign or menu, ready phrases, big letters to hold up, translations on top of other apps, a switch in the quick settings, dark mode.
+- **Type it too,** also Malayalam in English letters: "evide pokunnu" is read as "എവിടെ പോകുന്നു".
+- **Also:** ready phrases, big letters to hold up, translations on top of other apps, a switch in the quick settings, dark mode.
 - **Before the download:** phrases, and typing between English and Malayalam, work at once.
 
-No ads, no account, no tracking, no server in between.
+No ads, no account, no tracking, no server in between, no AI service in the cloud.
 
 ## Start in three steps
 
 1. **Install.** Open [the latest release](https://github.com/subhadeeproy3902/speak-for-me/releases/latest) on your phone, download the `.apk` file and open it. Android asks once whether your browser may install apps. You need Android 11 or newer on a 64-bit phone.
-2. **Get the translator.** In Settings, "Translator", tap Get. Hearing (502 MB) and Malayalam, Bengali, Hindi (337 MB) are enough for those three. English is another 525 MB. Use Wi-Fi. You do this once.
-3. **Pick the two languages at the top and press Start listening.** Left is what the other person speaks, right (yellow) is what you speak.
-
-<details>
-<summary><b>I do not want to download that much</b></summary>
-<br>
-
-Then the app can use Google's live translation instead, with your own free key: "Google key" in Settings. Every key has a limit, and in a longer conversation it is reached quickly. The key is stored encrypted on your phone and is sent only to Google. Reading photos needs it too.
-
-</details>
+2. **Follow the seven short pages of the first start.** They ask for your languages and the microphone, and get the translator: 1.0 GB when one of you speaks English, 0.8 GB otherwise, once. It waits for Wi-Fi unless you say otherwise, and goes on when you leave the app.
+3. **Press Start listening and talk.** At the top, left is what the other person speaks, right (yellow) is what you speak.
 
 <details>
 <summary><b>Before you use it</b></summary>
 <br>
 
-- With the download, what is said stays on the phone. With a free Google key instead, Google may use it to improve its products, and people there may read it. **For the bank, the hospital or anything private, switch on "Never use the internet" in Settings.**
-- For the key, Google's [terms](https://ai.google.dev/gemini-api/terms) ask for users to be 18 or older, and for a paid key in the European Economic Area, Switzerland and the United Kingdom.
+- What is said stays on the phone.
 - Tell the other person that a phone is translating.
 - It makes mistakes. For anything medical, legal or about a lot of money, let a person confirm.
 
@@ -73,11 +65,11 @@ Then the app can use Google's live translation instead, with your own free key: 
 
 ## What it cannot do well yet
 
-- **It makes mistakes.** 138 everyday sentences are checked at every change and all come out right, but the rules were made with their help. Of 60 sentences it had never seen, 8 came out wrong (29 December 2026, judged by the author, not by native speakers). Those kinds were repaired since.
+- **It makes mistakes.** 153 everyday sentences are checked at every change and all come out right, but the rules were made with their help. Of 60 sentences it had never seen, 8 came out wrong (29 December 2026, judged by the author, not by native speakers). Those kinds were repaired since.
 - **"কাল" and "कल"** mean both tomorrow and yesterday, and sometimes the wrong one is chosen. Say the day.
 - **Tested on one phone only,** a Redmi with Android 16. Reports from other phones are very welcome.
 - **Crowds** are tested with mixed recordings, not yet in a real market. Voices 15 dB quieter than the speaker do little harm. At 8 dB, about as loud as a full market around you, almost half of the letters are wrong: hold the phone close to whoever is speaking.
-- **It needs memory:** about 1 GB while it listens. A phone with 6 GB or more is a good idea.
+- **It needs memory:** about 1 GB while it listens, and 1.0 GB of storage. A phone with 6 GB or more is a good idea.
 - **A hot phone is slower.** Above 40 °C the answer can take two to three times as long.
 
 ## How it works
@@ -93,8 +85,6 @@ flowchart LR
 ```
 
 At every short pause the phone already works out what was said and what it means. When the sentence is over, the translation is usually finished, and only the voice is missing. All of it runs on the phone.
-
-Without the download, Google's live model does the two middle steps, and the phone's own voice says the words.
 
 The whole story, with everything that broke and why, is in [the developer guide](android/README.md). How it looks and why: [DESIGN.md](DESIGN.md).
 
@@ -115,7 +105,7 @@ cd speak-for-me/android
 ./gradlew :core:test :shots:test               # more than 150 tests
 ```
 
-You need JDK 21 and the Android SDK. No key and no secret is needed to build. An app you built yourself cannot update the released one, because it is signed differently.
+You need JDK 21 and the Android SDK. No key and no secret is needed. An app you built yourself cannot update the released one, because it is signed differently.
 
 ## Help
 
@@ -123,4 +113,4 @@ Found a wrong translation or a phone it does not work on? [Open an issue](https:
 
 ## Licence
 
-[MIT](LICENSE). The models, fonts and libraries inside have their own licences: [THIRD-PARTY.md](THIRD-PARTY.md). This project is not connected to Google.
+[MIT](LICENSE). The models, fonts and libraries inside have their own licences: [THIRD-PARTY.md](THIRD-PARTY.md). This project is not connected to any of them.

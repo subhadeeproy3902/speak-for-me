@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import io.github.subhadeeproy3902.speakforme.core.Bridge
 import io.github.subhadeeproy3902.speakforme.core.Cutter
-import io.github.subhadeeproy3902.speakforme.core.Google
+import io.github.subhadeeproy3902.speakforme.core.wav
 import io.github.subhadeeproy3902.speakforme.core.Lang
 import io.github.subhadeeproy3902.speakforme.core.Native
 import io.github.subhadeeproy3902.speakforme.core.NativeMover
@@ -46,7 +46,7 @@ import java.io.File
         w.firstOrNull { it.startsWith("talk=") }?.let { talk(home, ear, words, it.substringAfter('=')) }
         if (n("quiet", 0) > 0) { quiet(home, ear, words, n("quiet", 0), n("work", 1) == 1); println(memory()); Runtime.getRuntime().halt(0) }
         repeat(n("times", 1)) { for (f in w.filter { '=' !in it }) {
-            val pcm = Google.wav(File(home, "$f.wav").readBytes()).pcm; t = System.nanoTime(); val h = ear.hear(pcm, all); println("$f ${pcm.size / 16} ms of sound: heard after ${ms(t)} ms (${ear.took}), trust ${"%.2f".format(h.trust)}: ${h.text}")
+            val pcm = wav(File(home, "$f.wav").readBytes()).pcm; t = System.nanoTime(); val h = ear.hear(pcm, all); println("$f ${pcm.size / 16} ms of sound: heard after ${ms(t)} ms (${ear.took}), trust ${"%.2f".format(h.trust)}: ${h.text}")
             val from = Lang.ofScript(h.text) ?: continue; val to = if (from == Lang.Ml) Lang.Bn else Lang.Ml
             t = System.nanoTime(); val o = words.translate(h.text, from, to); println("   $to after ${ms(t)} ms: ${o?.text}${if (o?.sure == true) "" else " (not sure)"}")
             for (s in Words.sentences(h.text).take(1)) for (beam in listOf(1, 4)) { t = System.nanoTime(); val r = b.translate(s, from, to, beam); val x = ms(t); t = System.nanoTime(); b.rate(r.first().second, to, s, from); println("   first sentence, beam $beam: $x ms, reading it back ${ms(t)} ms") }
@@ -56,7 +56,7 @@ import java.io.File
 
     /** Plays silence the way the app plays a voice, while the engine works as hard as it can. Whoever starts it counts in Android's sound system how often the loudspeaker got nothing. */
     private fun quiet(home: File, ear: Ear, words: Words, seconds: Int, work: Boolean) {
-        val pcm = Google.wav(File(home, "w2.wav").readBytes()).pcm; val both = setOf(Lang.Bn, Lang.Ml); val text = ear.hear(pcm, both).text; words.translate(text, Lang.Bn, Lang.Ml)
+        val pcm = wav(File(home, "w2.wav").readBytes()).pcm; val both = setOf(Lang.Bn, Lang.Ml); val text = ear.hear(pcm, both).text; words.translate(text, Lang.Bn, Lang.Ml)
         var on = true; var dry = 0; var worst = 0L; val until = System.nanoTime() + seconds * 1_000_000_000L
         val player = Thread {
             val o = loudspeaker(24_000); val s = ShortArray(480); var last = System.nanoTime(); println("PLAYING"); while (on) { o.write(s, 0, 480); val z = System.nanoTime(); worst = maxOf(worst, z - last); last = z }; o.close()
@@ -78,8 +78,8 @@ import java.io.File
             override fun stop() {}
         }
         val phone = PhoneInterpreter(both, { p, l -> val a = now(); ear.hear(p, l).also { println("$a HEARD ${p.size / 16} ms of sound in ${now() - a} ms") } }, { s, f, t -> val a = now(); words.translate(s, f, t).also { println("$a TRANSLATED in ${now() - a} ms: $s => ${it?.text}") } }, { t, _ -> delay(150); Sound(ShortArray(16 * t.length.coerceAtMost(60) * 60) { 500 }, 16_000) }, scope, Dispatchers.Default, { println("${now()} FAULT $it") }, stop = { println("${now()} STOP"); Native.stop() }) { talk.on(it) }
-        talk = Talk(scope, ::now, mouth, { ends.of(it) > .5f }, { Talk.Rules(aloud = true, both = both) }, { phone }, { null }, translateBack = { words.translate(it, Lang.Ml, Lang.Bn)?.text })
-        val x = Google.wav(File(home, "$file.wav").readBytes()).pcm; ear.hear(ShortArray(16_000), setOf(both.mine, both.theirs)); words.translate("ഞാൻ നാളെ രാവിലെ വരാം", Lang.Ml, Lang.Bn); val off = now(); talk.start(); val told = HashMap<Long, String>(); var late = 0L; var phase: Phase? = null
+        talk = Talk(scope, ::now, mouth, { ends.of(it) > .5f }, { Talk.Rules(aloud = true, both = both) }, { phone }, translateBack = { words.translate(it, Lang.Ml, Lang.Bn)?.text })
+        val x = wav(File(home, "$file.wav").readBytes()).pcm; ear.hear(ShortArray(16_000), setOf(both.mine, both.theirs)); words.translate("ഞാൻ നാളെ രാവിലെ വരാം", Lang.Ml, Lang.Bn); val off = now(); talk.start(); val told = HashMap<Long, String>(); var late = 0L; var phase: Phase? = null
         for (k in 0 until x.size / 512) {
             val raw = x.copyOfRange(k * 512, k * 512 + 512); val f = if (talk.state.value.phase == Phase.Speaking) raw else near.of(raw); talk.frame(f, vad.of(f)); val s = talk.state.value
             if (s.phase != phase) { phase = s.phase; println("${now()} $phase${if (s.drowned) " (loud here)" else ""}") }

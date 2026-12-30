@@ -16,15 +16,13 @@ import androidx.compose.ui.Modifier
     AnimatedContent(nav.here, Modifier.fillMaxSize().background(Look.colors.page), { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }) { place ->
         when (place) {
             Place.Talk -> TalkScreen(ui, level, nav, does, insets)
+            Place.Hello -> HelloScreen(ui, nav, does, insets)
             Place.Face -> FaceScreen(ui, level, nav, does, insets)
             Place.Show -> ShowScreen(ui, nav, does, insets)
             Place.Type -> TypeScreen(ui, nav, does, insets)
-            Place.Photo -> PhotoScreen(ui, nav, does, insets)
             Place.Phrases -> PhrasesScreen(ui, nav, does, insets)
             Place.History -> HistoryScreen(ui, nav, does, insets)
             Place.Settings -> SettingsScreen(ui, nav, does, insets)
-            Place.Voice -> VoiceScreen(ui, nav, does, insets)
-            Place.Key -> KeyScreen(ui, nav, does, insets)
             Place.Offline -> OfflineScreen(ui, nav, does, insets)
             Place.Setup -> SetupScreen(ui, nav, does, insets)
             Place.Check -> CheckScreen(ui, nav, does, insets)

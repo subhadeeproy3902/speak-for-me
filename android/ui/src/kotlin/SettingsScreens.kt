@@ -48,8 +48,7 @@ import io.github.subhadeeproy3902.speakforme.core.Lang
             Head("They speak"); Languages(p.theirs) { l -> does.prefs { it.with(it.both.theirs(l)) } }
             Head("When you speak")
             Group {
-                Item("Voice", Voices.name(p.voice), does = { nav.go(Place.Voice) }) { Next() }
-                Line(); Toggle("Speak for me automatically", if (p.auto) "The phone talks when you stop. No button needed." else "The phone talks only when you hold the microphone.", p.auto) { does.prefs { it.copy(auto = !it.auto) } }
+                Toggle("Speak for me automatically", if (p.auto) "The phone talks when you stop. No button needed." else "The phone talks only when you hold the microphone.", p.auto) { does.prefs { it.copy(auto = !it.auto) } }
                 Line(); Column(Modifier.padding(18.dp, 14.dp)) {
                     Txt("How fast it answers", Type.label.copy(fontSize = Type.body.fontSize)); Txt(p.pace.text, Type.small, Look.colors.soft)
                     Segments(Pace.entries.map { it.title }, p.pace.ordinal, Modifier.padding(top = 12.dp)) { i -> does.prefs { it.copy(pace = Pace.entries[i]) } }
@@ -68,16 +67,14 @@ import io.github.subhadeeproy3902.speakforme.core.Lang
             }
             Head("Translation")
             Group {
-                Item("Translator", if (ui.hearsAlone) "On this phone, no limits" else if (phone.packs.any { it.progress != null }) "Downloading…" else "Not downloaded yet", does = { nav.go(Place.Offline) }) { Next() }
-                Line(); Item("Google key", if (phone.key) "Saved. Only used for photos${if (ui.hearsAlone) "" else ", and until the download is done"}." else "Not needed. It can read photos.", does = { nav.go(Place.Key) }) { Next() }
+                Item("Translator", if (ui.knows) "On this phone, no limits" else ui.loading?.let { "Loading, ${(it * 100).toInt()}%" } ?: "Not downloaded yet", does = { nav.go(Place.Offline) }) { Next() }
                 Line(); Item("Test the app", "Checks the microphone, translation and voice.", does = { nav.go(Place.Check) }) { Next() }
-                if (phone.mbToday > 0) { Line(); Item("Mobile data today", "${phone.mbToday} MB") }
             }
             Head("App")
             Group {
                 Column(Modifier.padding(18.dp, 14.dp)) { Txt("Colours", Type.label.copy(fontSize = Type.body.fontSize)); Segments(Shade.entries.map { it.title }, p.shade.ordinal, Modifier.padding(top = 12.dp)) { i -> does.prefs { it.copy(shade = Shade.entries[i]) } } }
                 Line(); Toggle("Keep a history", "What was said, as text, only on this phone. Never sound.", p.log) { does.prefs { it.copy(log = !it.log) } }
-                Line(); Item("Phone setup", if (phone.battery && phone.mic) "Everything is allowed" else "Something still needs your OK", does = { nav.go(Place.Setup) }) { Next() }
+                Line(); Item("Phone setup", if (phone.battery && phone.mic && phone.voice) "Everything is allowed" else "Something still needs your OK", does = { nav.go(Place.Setup) }) { Next() }
                 Line(); Item("About and licences", "Version ${phone.version}", does = { nav.go(Place.About) }) { Next() }
             }
         }
@@ -93,107 +90,47 @@ import io.github.subhadeeproy3902.speakforme.core.Lang
     }
 }
 
-object Voices {
-    /** The phone's own voice first: it is made here in one piece, so it cannot break on the way. Then Google's, by how they sound. Only women, so that the voice of the phone is always the same kind. */
-    val all = listOf("Phone" to "Smoothest. The phone's own voice, no breaks", "Native" to "From Kerala for Malayalam, from Bengal for Bengali", "Kore" to "Firm and clear", "Aoede" to "Light", "Leda" to "Young", "Sulafat" to "Warm")
-    fun name(v: String) = if (v == "Phone") "The phone's own, smoothest" else if (v == "Native") "Native, no foreign accent" else "$v. ${all.firstOrNull { it.first == v }?.second ?: ""}"
-}
-@Composable fun VoiceScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) = Page("Voice", nav, insets) {
-    Scroll(insets) {
-        Txt("She says your words in ${ui.prefs.theirs.english}, and tells you theirs in ${ui.prefs.read.english}.", Type.body, Look.colors.soft, Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
-        Spacer(Modifier.height(10.dp))
-        Group {
-            Voices.all.forEachIndexed { i, (v, text) ->
-                if (i > 0) Line()
-                Item(v, text, does = { does.prefs { it.copy(voice = v) } }) { IconBtn(Icons.speaker, "Hear $v", if (ui.playing == v) Look.colors.onYou else Look.colors.soft, if (ui.playing == v) Look.colors.you else Color.Transparent, glyph = 20.dp) { does.sample(v) }; Spacer(Modifier.width(6.dp)); Radio(ui.prefs.voice == v) }
-            }
-        }
-        Txt("Without the internet, and for the phrases, the phone uses its own built-in voice.", Type.small, Look.colors.soft, Modifier.padding(18.dp, 14.dp))
-    }
-}
-
-@Composable fun KeyScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) {
-    val c = Look.colors; var text by remember { mutableStateOf("") }
-    LaunchedEffect(ui.key.ok) { if (ui.key.ok) text = "" }
-    Page("Google key", nav, insets) {
-        Scroll(insets) {
-            Txt("The fast translation comes from Google. It needs a free key from your own Google account. You do this once.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
-            Card(Modifier.fillMaxWidth().padding(top = 10.dp), pad = PaddingValues(18.dp)) {
-                Num(1, "Open Google AI Studio and sign in with your personal Google account.")
-                Num(2, "Tap “Create API key”, then copy it.")
-                Num(3, "Come back and paste it here.")
-                Btn("Open Google AI Studio", Icons.key, Modifier.fillMaxWidth().padding(top = 16.dp), main = !ui.phone.key && text.isBlank()) { does.link("https://aistudio.google.com/apikey") }
-            }
-            Card(Modifier.fillMaxWidth().padding(top = 10.dp), pad = PaddingValues(18.dp)) {
-                Txt(if (ui.phone.key) "A key is saved. Paste a new one to replace it." else "Your key", Type.small, c.soft)
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp).height(54.dp).clip(RoundedCornerShape(16.dp)).background(c.press).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Field(text, "Paste the key", Modifier.weight(1f).fillMaxHeight(), single = true, options = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password)) { text = it.trim() }
-                    Btn("Paste", main = false, small = true) { does.paste()?.let { text = it.trim() } }
-                }
-                Btn(if (ui.key.busy) "Checking…" else "Save and test", modifier = Modifier.fillMaxWidth().padding(top = 12.dp), enabled = text.length > 20 && !ui.key.busy) { does.key(text) }
-                (ui.key.problem ?: if (ui.key.ok) "It works. You can talk now." else null)?.let { Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) { Glyph(if (ui.key.ok) Icons.check else Icons.warn, size = 20.dp); Spacer(Modifier.width(10.dp)); Txt(it, Type.label) } }
-            }
-            Head("Good to know")
-            Txt("The key stays on this phone, locked. What is said goes straight to Google, and on the free plan Google may use it to improve its products. For bank, hospital or private talks, use the offline mode.", Type.small, c.soft, Modifier.padding(horizontal = 18.dp))
-        }
-    }
-}
-@Composable private fun Num(n: Int, text: String) = Row(Modifier.padding(vertical = 7.dp)) {
-    val c = Look.colors
-    Box(Modifier.size(28.dp).clip(CircleShape).background(c.press), Alignment.Center) { Txt("$n", Type.label) }; Spacer(Modifier.width(14.dp)); Txt(text, Type.body, modifier = Modifier.weight(1f))
-}
-
 @Composable fun OfflineScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) {
-    val c = Look.colors; val packs = ui.phone.packs
+    val c = Look.colors; val packs = ui.phone.packs; val wifi = packs.any { it.wait == Wait.Wifi }; val low = !ui.knows && ui.loading == null && ui.phone.roomMb < ui.roomNeeded
     Page("Translator", nav, insets) {
         Scroll(insets) {
-            Txt(if (ui.hearsAlone) "Everything happens on this phone. It is free, has no limits, and needs no internet." else "Download these once. Then the phone understands and translates by itself, free, without limits and without internet. Use Wi-Fi, they are big.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
+            Txt(if (ui.knows) "Everything happens on this phone. It is free, has no limits, and needs no internet." else "Download these once. Then the phone understands and translates by itself, free, without limits and without the internet.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
             Spacer(Modifier.height(8.dp))
             Group {
                 packs.forEachIndexed { i, p ->
                     if (i > 0) Line()
-                    Item(p.title, when { p.failed -> "The download stopped. Tap to carry on."; p.progress != null -> "${(p.progress * p.mb).toInt()} of ${p.mb} MB"; else -> "${p.text} ${p.mb} MB." }) {
-                        when {
-                            p.done -> IconBtn(Icons.trash, "Delete ${p.title}", c.soft, glyph = 20.dp) { does.pack(p.id, false) }
-                            p.progress != null -> IconBtn(Icons.close, "Stop the download", back = c.press) { does.pack(p.id, false) }
-                            else -> IconBtn(Icons.download, "Download ${p.title}", c.onYou, c.you) { does.pack(p.id, true) }
-                        }
-                    }
-                    if (p.progress != null) Box(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(c.press)) { Box(Modifier.fillMaxWidth(p.progress.coerceIn(.02f, 1f)).fillMaxHeight().clip(CircleShape).background(c.you)) }
+                    PackRow(p) { when {
+                        p.done -> IconBtn(Icons.trash, "Delete ${p.title}", c.soft, glyph = 20.dp) { does.pack(p.id, false) }
+                        p.progress != null -> IconBtn(Icons.close, "Stop the download", back = c.press) { does.pack(p.id, false) }
+                        else -> IconBtn(Icons.download, "Download ${p.title}", c.onYou, c.you) { does.pack(p.id, true) }
+                    } }
                 }
             }
-            if (packs.any { it.progress != null }) Txt("Keep the app open while it loads. If it stops, it carries on where it was.", Type.small, c.soft, Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
-            Spacer(Modifier.height(10.dp))
-            Group { Toggle("Never use the internet", "Google is not asked for anything. Reading photos then does not work.", ui.prefs.offlineOnly) { does.prefs { it.copy(offlineOnly = !it.offlineOnly) } } }
+            if (low) Txt("There is not enough free space: it needs ${size(ui.roomNeeded)}, and this phone has ${size(ui.phone.roomMb)}.", Type.small, c.ink, Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
+            else if (packs.any { it.progress != null }) Txt("You can leave the app, it keeps loading. If it breaks off, it carries on where it was.", Type.small, c.soft, Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
+            if (!ui.knows && ui.loading == null && !low) Btn("Download all, ${size(ui.missingMb)}", Icons.download, Modifier.fillMaxWidth().padding(top = 14.dp)) { does.load() }
+            if (packs.any { !it.done }) { Spacer(Modifier.height(10.dp)); Group { Toggle("Use mobile data too", if (wifi) "It is waiting for Wi-Fi now." else "Off: it only loads on Wi-Fi.", ui.prefs.mobile) { does.prefs { it.copy(mobile = !it.mobile) } } } }
         }
     }
 }
 
 /** Everything the phone has to allow, in one list. */
 @Composable fun SetupScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) {
-    val c = Look.colors; val p = ui.phone
-    Page("Get ready", nav, insets) {
+    val c = Look.colors; val p = ui.phone; val both = ui.prefs.both
+    Page("Phone setup", nav, insets) {
         Scroll(insets) {
-            Txt("Two things are needed. The rest makes it better.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
+            Txt("The first two are needed. The rest makes it better.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
             Spacer(Modifier.height(8.dp))
             Group {
                 Todo("Microphone", "So the app can hear.", p.mic, "Allow") { does.fix(Need.Mic) }
-                Line(); Todo("Translation", if (ui.hearsAlone) "Ready, on this phone." else if (p.key) "Works with your Google key. Better: download the translator." else "Download the translator once. It is free.", p.key || ui.hearsAlone, "Get") { nav.go(Place.Offline) }
+                Line(); Todo("Translator", if (ui.knows) "On this phone." else ui.loading?.let { "Loading, ${(it * 100).toInt()}%" } ?: "Download it once, ${size(ui.missingMb)}.", ui.knows, if (ui.loading != null) "See" else "Get") { nav.go(Place.Offline) }
             }
-            Head("Better with these")
-            Group {
-                Todo("Stay awake", if (p.xiaomi) "On the next page, choose “No restrictions”. Then the phone does not close the app." else "Stops the phone from closing the app while it listens.", p.battery, "Allow") { does.fix(Need.Battery) }
-                Line(); Todo("Pause button in notifications", "Pause it from anywhere.", p.notify, "Allow") { does.fix(Need.Notify) }
-                Line(); Todo("${ui.prefs.theirs.english} voice for offline", "Google's free voice. On the next page, choose ${ui.prefs.theirs.english}.", p.voice, "Get") { does.fix(Need.Voice) }
-                if (p.xiaomi) { Line(); Item("Autostart", "On the next page, find Speak for Me and switch it on. Xiaomi phones close apps quickly.", does = { does.fix(Need.Autostart) }) { Next() } }
-            }
+            Head("Voices on this phone"); Group { VoiceRow(both.theirs, p.voice, ui, does); Line(); VoiceRow(both.mine, p.mine, ui, does) }
+            Head("Keep it running"); Group { Awake(ui, does) }
             Spacer(Modifier.height(18.dp))
-            Btn(if (ui.ready) "Start talking" else "Finish the two steps first", modifier = Modifier.fillMaxWidth(), enabled = ui.ready) { nav.home(); does.mic() }
+            Group { Item("Show the introduction again", does = { nav.hello(0) }) { Next() } }
         }
     }
-}
-@Composable private fun Todo(title: String, text: String, done: Boolean, button: String, does: () -> Unit) = Item(title, text, does = if (done) null else does) {
-    if (done) Box(Modifier.size(30.dp).clip(CircleShape).background(Look.colors.you), Alignment.Center) { Glyph(Icons.check, Look.colors.onYou, 17.dp) } else Btn(button, small = true, does = does)
 }
 
 @Composable fun CheckScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) {
@@ -206,7 +143,7 @@ object Voices {
                 ui.steps.forEachIndexed { i, s ->
                     if (i > 0) Line()
                     Item(s.title, s.text.ifBlank { null }) { when (s.state) {
-                        Step.State.Good -> Box(Modifier.size(28.dp).clip(CircleShape).background(c.you), Alignment.Center) { Glyph(Icons.check, c.onYou, 16.dp) }
+                        Step.State.Good -> Done()
                         Step.State.Bad -> Glyph(Icons.warn, c.ink, 22.dp)
                         Step.State.Run -> Bars({ .7f }, c.ink)
                         Step.State.Wait -> Box(Modifier.size(28.dp).border(2.dp, c.line, CircleShape))
@@ -222,7 +159,7 @@ object Voices {
     Scroll(insets) {
         val c = Look.colors
         Txt("Speak for Me ${ui.phone.version}", Type.title, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
-        Txt("Two-way speech between any two of English, Hindi, Bengali and Malayalam. No ads and no accounts. The app has no server of its own.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp))
+        Txt("Two-way speech between any two of English, Hindi, Bengali and Malayalam. No ads, no accounts and no limits. What is said never leaves this phone. The internet is only used to download the translator.", Type.body, c.soft, Modifier.padding(horizontal = 6.dp))
         Head("Made with")
         Group {
             Credits.forEachIndexed { i, (what, who) -> if (i > 0) Line(); Item(what, who) }
@@ -230,15 +167,14 @@ object Voices {
     }
 }
 private val Credits = listOf(
-    "Google Gemini Live Translate" to "Reads photos, with your own key",
-    "Firefox Translations models" to "Mozilla, MPL 2.0. Typing before the download",
+    "Firefox Translations models" to "Mozilla, MPL 2.0. Typing, before the download is there",
     "SraVaani 1.5" to "MIT. Understands speech in four languages",
     "IndicTrans2" to "AI4Bharat, MIT. Translates between them",
     "FLEURS" to "Google, CC BY 4.0. The recorded sentence in the test",
     "Silero VAD" to "Silero Team, MIT. Notices when somebody talks",
     "Smart Turn" to "Daily, BSD 2-Clause. Notices when a sentence is over",
     "ONNX Runtime" to "Microsoft, MIT",
-    "Live Translate" to "Copyright 2026 Live Translate contributors, Apache 2.0",
+    "FrequencyWords" to "Hermit Dave, CC BY-SA 4.0. Common Malayalam words, to read them in English letters",
     "OkHttp, Kotlin, Jetpack Compose" to "Apache 2.0",
     "Onest and Anek" to "The Onest and Anek Project Authors, SIL Open Font License",
     "Lucide icons" to "Lucide contributors, ISC",

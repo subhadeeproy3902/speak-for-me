@@ -139,23 +139,23 @@ private val talkIn = mapOf(Lang.En to "Talk in English", Lang.Hi to "हिन�
                 val ink = if (out) c.onYou else c.ink; val soft = if (out) c.onYouSoft else c.soft
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Txt(t.to.english, Type.small, soft, Modifier.weight(1f))
-                    if (t.out.isNotBlank()) {
+                    if (t.out.isNotBlank() && !t.failed) {
                         IconBtn(Icons.copy, "Copy", ink, glyph = 19.dp) { does.copy(t.out) }
                         if (out) { val kept = ui.prefs.saved.any { it.ml == t.out }; IconBtn(if (kept) Icons.saved else Icons.save, if (kept) "Saved" else "Save to phrases", ink, glyph = 19.dp) { does.saveTyped() } }
                     }
                 }
-                Txt(t.out.ifBlank { "…" }, Type.said(true, t.out.length), ink, lang = t.to)
-                if (out && t.out.isNotBlank()) {
+                if (t.read != null) Txt("I read: ${t.read}", Type.body, soft, Modifier.padding(bottom = 6.dp), Lang.Ml)
+                Txt(t.out.ifBlank { "…" }, Type.said(true, t.out.length), ink, lang = if (t.failed) Lang.En else t.to)
+                if (out && t.out.isNotBlank() && !t.failed) {
                     if (t.to == Lang.Ml) Txt(Manglish.of(t.out), Type.body, soft, Modifier.padding(top = 4.dp))
                     if (t.means != null) Txt("They read: ${t.means}", Type.small, soft, Modifier.padding(top = 8.dp))
                 }
-                if (!t.sure) Txt("I'm not sure this is right. Try shorter, simpler words.", Type.label, ink, Modifier.padding(top = 10.dp))
-                if (t.out.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
+                if (!t.sure && !t.failed) Txt("I'm not sure this is right. Try shorter, simpler words.", Type.label, ink, Modifier.padding(top = 10.dp))
+                if (t.out.isNotBlank() && !t.failed) Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
                     Pill(if (t.speaking) "Speaking" else "Say it", Icons.speaker, true, Modifier.weight(1f)) { does.sayTyped() }
                     if (out) Pill("Show", Icons.large, false, Modifier.weight(1f)) { nav.show(t.out, t.text) }
                 }
             }
-            if (t.alone && t.out.isNotBlank()) Txt("Translated on the phone, without the internet.", Type.small, c.soft, Modifier.padding(start = 6.dp, top = 10.dp))
             Spacer(Modifier.height(20.dp + insets.calculateBottomPadding()))
         }
     }
@@ -163,26 +163,6 @@ private val talkIn = mapOf(Lang.En to "Talk in English", Lang.Hi to "हिन�
 @Composable private fun Pill(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, main: Boolean, modifier: Modifier, does: () -> Unit) {
     val c = Look.colors
     Row(modifier.height(48.dp).tap(does = does).clip(RoundedCornerShape(16.dp)).background(if (main) c.onYou else Color.Black.copy(alpha = .07f)).padding(horizontal = 10.dp), Arrangement.Center, Alignment.CenterVertically) { Glyph(icon, if (main) c.you else c.onYou, 18.dp); Spacer(Modifier.width(8.dp)); Txt(text, Type.label.tight(), if (main) Color.White else c.onYou, lines = 1) }
-}
-
-/** Signs, menus, bills and letters. */
-@Composable fun PhotoScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) {
-    val c = Look.colors; val p = ui.photo
-    Page("Photo", nav, insets) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (p.pairs.isEmpty()) item {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 28.dp)) {
-                    Txt(if (p.busy) "Reading the photo…" else "Read signs, menus and bills", Type.title)
-                    Txt(p.problem ?: if (p.busy) "This takes a few seconds." else "Take a photo of anything written in ${ui.prefs.theirs.english}. You get it in ${ui.prefs.read.english}.", Type.body, c.soft, Modifier.padding(top = 8.dp))
-                }
-            }
-            items(p.pairs) { (written, mine) -> Card(Modifier.fillMaxWidth(), pad = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) { Txt(mine, Type.head, lang = Lang.ofScript(mine) ?: ui.prefs.read); Txt(written, Type.body, c.soft, Modifier.padding(top = 4.dp), Lang.ofScript(written) ?: ui.prefs.theirs) } }
-        }
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp + insets.calculateBottomPadding()), Arrangement.spacedBy(10.dp)) {
-            Btn("Take a photo", Icons.camera, Modifier.weight(1.3f), enabled = !p.busy) { does.photo(false) }
-            Btn("Gallery", Icons.image, Modifier.weight(1f), main = false, enabled = !p.busy) { does.photo(true) }
-        }
-    }
 }
 
 @Composable fun PhrasesScreen(ui: Ui, nav: Nav, does: Does, insets: PaddingValues) {

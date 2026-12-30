@@ -30,10 +30,10 @@ val talkEn = listOf(
     me(2, "Infopark, please. How much will it be?", "ഇൻഫോപാർക്കിലേക്ക്. എത്രയാകും?", "To Infopark. How much will it be?"),
     them(3, "നൂറ്റി ഇരുപത് രൂപ ആകും. ഇപ്പോൾ നല്ല ട്രാഫിക് ആണ്.", "It will be 120 rupees. There is a lot of traffic now."),
 )
-fun packs(done: Boolean = false, loading: Boolean = false) = listOf(
-    Pack("hear", "Hearing", "Understands Malayalam, Bengali, Hindi and English.", 502, done, if (loading) .42f else null), Pack("indic", "Malayalam, Bengali, Hindi", "Translates between them.", 337, done), Pack("english", "English", "Translates to and from English.", 524, done),
+fun packs(done: Boolean = false, loading: Boolean = false, wait: Wait? = null, failed: Boolean = false) = listOf(
+    Pack("hear", "Hearing", "Understands Malayalam, Bengali, Hindi and English.", 502, done, if (loading) .42f else null, failed, wait), Pack("indic", "Malayalam, Bengali, Hindi", "Translates between them.", 337, done), Pack("english", "English", "Translates to and from English.", 524, done, if (loading) 0f else null, false, wait),
 )
-private val phone = Phone(packs = packs())
+private val phone = Phone(packs = packs(done = true)); private val new = Phone(mic = false, battery = false, notify = false, packs = packs())
 private val on = TalkState(Phase.Listening, talkEn)
 
 class Shot(val name: String, val place: Place, val ui: Ui, val dark: Boolean = false, val w: Int = 412, val h: Int = 892, val text: Float = 1f, val level: Float = .55f, /** Pressed before the picture is taken, in dp. */ val tap: Offset? = null, val prepare: (Nav) -> Unit = {})
@@ -55,17 +55,29 @@ val shots = listOf(
     Shot("07-face-to-face", Place.Face, Ui(on.copy(phase = Phase.Speaking, lines = talkEn.take(2)), phone = phone)),
     Shot("08-show", Place.Show, Ui(on, phone = phone)) { it.showing = "ഇവിടെ നിർത്തിയാൽ മതി" to "Stop here, please" },
     Shot("09-type", Place.Type, Ui(typed = Typed("Can you send someone to fix the fan today?", out = "ഇന്ന് ഫാൻ ശരിയാക്കാൻ ആരെയെങ്കിലും അയയ്ക്കാമോ?", means = "Can you send someone to fix the fan today?"), phone = phone)),
-    Shot("10-photo", Place.Photo, Ui(photo = Photo(pairs = listOf("ഊണ് തയ്യാർ" to "Meals ready", "മീൻ കറി  ₹80" to "Fish curry, ₹80", "പൊറോട്ട  ₹12" to "Parotta (layered flatbread), ₹12", "ഇവിടെ പാർക്ക് ചെയ്യരുത്" to "Do not park here")), phone = phone)),
     Shot("11-phrases", Place.Phrases, Ui(phone = phone, playing = "കുറച്ച് പതുക്കെ പറയാമോ?")),
     Shot("12-history", Place.History, Ui(prefs = Prefs(log = true), phone = phone, history = talkEn)),
     Shot("13-settings", Place.Settings, Ui(phone = phone)),
-    Shot("14-voice", Place.Voice, Ui(phone = phone)),
-    Shot("15-google-key", Place.Key, Ui(phone = phone.copy(key = false))),
+    Shot("14-welcome", Place.Hello, Ui(phone = new)),
+    Shot("14b-languages", Place.Hello, Ui(prefs = Prefs(read = Lang.Bn), phone = new)) { it.hello = 1 },
+    Shot("14c-microphone", Place.Hello, Ui(phone = new)) { it.hello = 2 },
+    Shot("14d-download", Place.Hello, Ui(phone = new)) { it.hello = 3 },
+    Shot("14e-downloading", Place.Hello, Ui(phone = new.copy(mic = true, packs = packs(loading = true)))) { it.hello = 3 },
+    Shot("14f-mobile-data", Place.Hello, Ui(phone = new.copy(net = Net.Mobile))) { it.hello = 3 },
+    Shot("14g-no-room", Place.Hello, Ui(phone = new.copy(roomMb = 900))) { it.hello = 3 },
+    Shot("14h-voice", Place.Hello, Ui(phone = phone, playing = "ml")) { it.hello = 4 },
+    Shot("14i-voice-missing", Place.Hello, Ui(phone = phone.copy(voice = false))) { it.hello = 4 },
+    Shot("14j-keep-running", Place.Hello, Ui(phone = new.copy(xiaomi = true))) { it.hello = 5 },
+    Shot("14k-ready", Place.Hello, Ui(phone = phone)) { it.hello = 6 },
+    Shot("14l-almost-ready", Place.Hello, Ui(phone = new.copy(mic = true, packs = packs(loading = true)))) { it.hello = 6 },
+    Shot("15-translator", Place.Offline, Ui(phone = phone)),
     Shot("16-offline", Place.Offline, Ui(phone = phone.copy(packs = packs(loading = true)))),
-    Shot("17-get-ready", Place.Setup, Ui(phone = phone.copy(key = false, battery = false))),
+    Shot("17-get-ready", Place.Setup, Ui(phone = phone.copy(battery = false, packs = packs()))),
     Shot("18-test", Place.Check, Ui(phone = phone, steps = listOf(Step("Microphone", "Works", Step.State.Good), Step("Noticing speech", "It hears the voice, and notices the end of a sentence in 60 ms.", Step.State.Good), Step("Translating on the phone", "“Come at 9 am tomorrow” in 41 ms", Step.State.Good), Step("They speak, you read", "", Step.State.Run), Step("You speak, the phone answers", "", Step.State.Wait), Step("Malayalam voice on the phone", "", Step.State.Wait)))),
     Shot("19-dark", Place.Talk, Ui(on, phone = phone), dark = true),
-    Shot("20-no-internet", Place.Talk, Ui(on.copy(trouble = Trouble.NoInternet, lines = talkEn.take(2)), phone = phone)),
+    Shot("20-loading", Place.Talk, Ui(phone = phone.copy(packs = packs(loading = true)))),
+    Shot("20b-no-voice", Place.Talk, Ui(on.copy(lines = talkEn.take(2)), phone = phone.copy(voice = false))),
+    Shot("20c-english-letters", Place.Type, Ui(typed = Typed("nale rathri pathu manikku varumo", Lang.Ml, Lang.En, "Will you come tomorrow night at ten?", sure = false, read = "നാളെ രാത്രി പത്ത് മണിക്ക് വരുമോ"), phone = phone)),
     Shot("21-not-sure", Place.Talk, Ui(on.copy(lines = talkEn.take(1) + me(2, "The blue gate next to the temple", "അമ്പലത്തിനടുത്തുള്ള നീല ഗേറ്റ്", "The gate near the temple", Voice.Said, false)), phone = phone)),
     Shot("22-loud-place", Place.Talk, Ui(on.copy(drowned = true), phone = phone)),
     Shot("x-small-phone", Place.Talk, Ui(on, phone = phone), w = 360, h = 640, text = 1.3f),

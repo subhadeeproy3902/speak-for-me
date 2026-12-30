@@ -156,7 +156,10 @@ object MlNumbers {
         return Part(v, false, if (v == 900) left.removePrefix("am") else left)
     }
 
-    private fun thousand(s: String): Part? {
+    /** Said quickly, the r of "മൂവായിരത്തഞ്ഞൂറ്" is hardly there, and what is heard is "മൂവായിത്തഞ്ഞൂറ്". 3500 became 350 (31 December 2026). */
+    private val quick = Regex("^((?:raNT|mUv|mUnn|nAl|ayy|aYc|AR|Ez|eNN|eTT|ompatin|onpatin|patin)Ay)(?:i|a|)(?=tt[ai])")
+    private fun thousand(said: String): Part? {
+        val s = quick.replace(said, "$1ira")
         var head: Pair<String, Int>? = thousands.start(s)
         for ((k, v) in tens) if (s.startsWith(k)) {
             val left = s.drop(k.length)

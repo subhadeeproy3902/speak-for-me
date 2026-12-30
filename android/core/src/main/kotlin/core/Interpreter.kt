@@ -1,15 +1,10 @@
 package io.github.subhadeeproy3902.speakforme.core
 
-/** What went wrong, in terms the screen can explain. */
-enum class Trouble { NoInternet, BadKey, Limit, Busy }
+/** Samples a second: what the microphone gives and what the models were taught with. */
+const val RATE_IN = 16_000
 
-/**
- * Something that can translate speech both ways while it is being spoken.
- * There are two: Google's live service, and the phone on its own.
- */
+/** Something that translates speech both ways while it is being spoken. In the app it is always the phone itself ([PhoneInterpreter]), in the tests it is made up. */
 interface Interpreter {
-    /** True for the phone on its own, without the internet. */
-    val alone: Boolean get() = false
     /** Somebody starts to talk. `only` is set when it is already known who that is. */
     fun begin(turn: Long, only: Who?)
     fun audio(turn: Long, pcm: ShortArray)
@@ -22,14 +17,14 @@ interface Interpreter {
 
     sealed interface Out {
         val turn: Long
-        /** Everything heard so far, in the language it was spoken in. `side` is the translator that heard it. */
+        /** Everything heard so far, in the language it was spoken in. */
         data class Heard(override val turn: Long, val side: Who, val text: String, val lang: Lang?) : Out
         /** The whole translation so far. Side Them: into your language. Side Me: into theirs. */
         data class Said(override val turn: Long, val side: Who, val text: String, val sure: Boolean = true) : Out
-        class Voice(override val turn: Long, val side: Who, val pcm: ShortArray, val rate: Int, /** Made on the phone in one piece: there is nothing to repair in it. */ val whole: Boolean = false) : Out
+        /** One sentence of the voice, complete. */
+        class Voice(override val turn: Long, val side: Who, val pcm: ShortArray, val rate: Int) : Out
         /** It is clear now who is talking. */
         data class Turned(override val turn: Long, val who: Who) : Out
         data class Done(override val turn: Long) : Out
-        data class Failed(override val turn: Long, val why: Trouble) : Out
     }
 }

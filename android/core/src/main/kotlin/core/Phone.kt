@@ -24,7 +24,6 @@ class PhoneInterpreter(
     /** Somebody began to speak: soon the translator will be needed. */ private val soon: () -> Unit = {},
     private val out: (Interpreter.Out) -> Unit,
 ) : Interpreter {
-    override val alone = true
     private class Bit(val said: Words.Out, val sound: Sound?)
     private class Turn(val id: Long, val only: Who?) {
         val audio = ArrayList<ShortArray>(); var n = 0
@@ -46,7 +45,7 @@ class PhoneInterpreter(
     @Synchronized override fun audio(turn: Long, pcm: ShortArray) {
         val t = turns[turn] ?: return; t.audio += pcm; t.n += pcm.size
         if (t.n - maxOf(t.from, t.cutAt) > LONG) { val a = maxOf(t.from, t.cutAt); t.cutAt = a + Pieces.quietest(t.sound(a, t.n), LONG * 4 / 9, t.n - a - 3200); start(t, t.cutAt, keep = true) }      // no pause for nine seconds
-        else if (ahead > 0 && t.job?.isActive != true && t.n - maxOf(t.from, t.seen) > ahead * (Live.RATE_IN / 1000)) start(t, t.n, keep = false, ahead = true)      // whoever talks without a pause has finished a sentence by now
+        else if (ahead > 0 && t.job?.isActive != true && t.n - maxOf(t.from, t.seen) > ahead * (RATE_IN / 1000)) start(t, t.n, keep = false, ahead = true)      // whoever talks without a pause has finished a sentence by now
     }
     @Synchronized override fun pause(turn: Long) { turns[turn]?.let { start(it, it.n, keep = it.n - it.from > KEEP) } }
     @Synchronized override fun end(turn: Long) { val t = turns[turn] ?: return; t.ended = true; if (t.job == null || t.ahead) start(t, t.n, false) else give(t) }
@@ -71,7 +70,7 @@ class PhoneInterpreter(
                 fun hear(a: Int) = ear.hear(synchronized(this) { t.sound(a, to) }, langs).let { if (it.trust < Pieces.GUESS) Heard("", 0f, it.before, it.after) else it }
                 var h = hear(from); val before = synchronized(this) { t.tail }; val at = t.tailTo
                 // With more of the crowd in it, the same sentence may be understood worse than before. What was understood once is kept then, and only the rest is heard again.
-                if (before != null && at in from + 1..to && letters(h.text) < letters(before.text) * .7f) { synchronized(this) { t.kept += before; t.from = at; t.tail = null }; h = if (to - at > Live.RATE_IN / 3) hear(at) else Heard("", 0f) }
+                if (before != null && at in from + 1..to && letters(h.text) < letters(before.text) * .7f) { synchronized(this) { t.kept += before; t.from = at; t.tail = null }; h = if (to - at > RATE_IN / 3) hear(at) else Heard("", 0f) }
                 synchronized(this) { if (keep) { if (h.text.isNotBlank()) t.kept += h; t.from = maxOf(t.from, to); t.tail = null } else { t.tail = h; t.tailTo = to } }
             }
         }
@@ -108,14 +107,15 @@ class PhoneInterpreter(
         if (t.heard.isNotBlank() && who != null && (t.ready.isNotEmpty() || t.complete)) {
             if (!t.turned) { t.turned = true; out(Interpreter.Out.Turned(t.id, who)); out(Interpreter.Out.Heard(t.id, who, t.heard, t.lang)) }
             if (t.given < t.ready.size) out(Interpreter.Out.Said(t.id, who, t.ready.joinToString(" ") { it.said.text }.trim(), t.ready.all { it.said.sure }))
-            while (t.given < t.ready.size) { val b = t.ready[t.given++]; b.sound?.let { s -> out(Interpreter.Out.Voice(t.id, who, if (t.given == 1) s.pcm else ShortArray(s.rate * Talk.Bits.BREATH / 1000) + s.pcm, s.rate, whole = true)) } }
+            while (t.given < t.ready.size) { val b = t.ready[t.given++]; b.sound?.let { s -> out(Interpreter.Out.Voice(t.id, who, if (t.given == 1) s.pcm else ShortArray(s.rate * BREATH / 1000) + s.pcm, s.rate)) } }
         }
         if (t.complete) { turns.remove(t.id); t.gone = true; out(Interpreter.Out.Done(t.id)) }
     }
 
     companion object {
+        /** Milliseconds between two sentences of one answer. */ const val BREATH = 160
         /** Samples: so much speech before a pause is worth keeping, and so much without a pause is cut. */
-        const val KEEP = 3 * Live.RATE_IN; const val LONG = 9 * Live.RATE_IN
+        const val KEEP = 3 * RATE_IN; const val LONG = 9 * RATE_IN
 
         /** Milliseconds of talking without a pause after which it listens to what was said so far. 0: it waits for a pause. */ @Volatile var ahead = 3_200
         private fun letters(t: String) = t.count { it.isLetterOrDigit() }

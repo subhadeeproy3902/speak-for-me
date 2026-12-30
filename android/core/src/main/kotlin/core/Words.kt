@@ -138,6 +138,10 @@ class Words(private val bridge: (Lang, Lang) -> Bridge? = { _, _ -> null }, priv
         /** Is this English, and not Malayalam typed in English letters ("evide pokunnu")? */
         fun english(text: String): Boolean { val w = latin(text.replace('’', '\'')); return w.isNotEmpty() && w.count { it in common } * 2 >= w.size && (w.size == 1 || w.any { it in small }) }
 
+        /** One of the small words that are only English: "the", "is". */ internal fun little(w: String) = w in small && w !in setOf("a", "an", "i", "in", "on", "no", "so", "me", "ma", "all", "are", "or", "any", "not", "ini")
+        /** Is there anything that could translate this? `big`: the big translator is there. The small ones only know English and Malayalam. */
+        fun canTry(from: Lang, to: Lang, big: Boolean) = big || setOf(from, to) == setOf(Lang.En, Lang.Ml)
+
         fun known(text: String, from: Lang): Phrase? = book.getValue(from)[key(text)]
     }
 }
@@ -148,8 +152,9 @@ class Way {
     /** You swapped it yourself, so letters that fit both ways do not swap it back. */ private var chosen = false
 
     /** Into which language this text goes. English letters may be Malayalam too ("evide pokunnu"), unless they plainly spell English. */
-    fun of(text: String, both: Both): Lang {
+    fun of(text: String, both: Both, /** It is Malayalam in English letters, see [Reader.sure]. */ spelled: Boolean = false): Lang {
         val script = Lang.ofScript(text)
+        if (spelled && !chosen) { reading = both.theirs == Lang.Ml; return if (reading) both.mine else both.theirs }
         if (script != null && script != Lang.En) both.who(script)?.let { val theirs = it == Who.Them; if (reading != theirs) chosen = false; reading = theirs }
         else if (script == Lang.En && both.theirs == Lang.En && !chosen) reading = true
         return if (reading && (script == both.theirs || chosen || !Words.english(text))) both.mine else both.theirs

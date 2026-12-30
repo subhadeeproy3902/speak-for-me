@@ -2,14 +2,17 @@ package io.github.subhadeeproy3902.speakforme
 
 import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import io.github.subhadeeproy3902.speakforme.core.Both
 import io.github.subhadeeproy3902.speakforme.core.Fetch
 import io.github.subhadeeproy3902.speakforme.core.Lang
 import io.github.subhadeeproy3902.speakforme.core.Native
 import io.github.subhadeeproy3902.speakforme.ui.Pack
+import io.github.subhadeeproy3902.speakforme.ui.Wait
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -20,17 +23,23 @@ import java.io.IOException
  * The downloads that make the phone understand and translate by itself. A stopped download carries on where it was, and every file is checked.
  * Files that somebody put into the app's folder `packs` with a cable are taken from there, so nobody has to load a gigabyte over a hotspot.
  */
-class Packs(private val app: Context, http: OkHttpClient, private val scope: CoroutineScope, private val changed: () -> Unit) {
+class Packs(
+    private val app: Context, http: OkHttpClient, private val scope: CoroutineScope,
+    /** Null: it may load. Otherwise what it has to wait for. */ private val wait: () -> Wait?, private val changed: () -> Unit,
+) {
     /** `bridges`: the translators in it. Each becomes one file that the engine reads directly, and what it was made of is thrown away. */
     private class Def(val id: String, val title: String, val text: String, val parts: List<Fetch.Part>, val bridges: List<String>) { val bytes = parts.sumOf { it.bytes }; val mb = (bytes / 1_000_000).toInt() }
     private val home = File(app.filesDir, "packs").apply { mkdirs() }; private val cable = app.getExternalFilesDir(null)?.let { File(it, "packs") }
     private val fetch = Fetch(http)
-    private val jobs = HashMap<String, Job>(); private val progress = HashMap<String, Float>(); private val failed = HashSet<String>()
+    private val jobs = HashMap<String, Job>(); private val progress = HashMap<String, Float>(); private val failed = HashSet<String>(); private val waits = HashMap<String, Wait>()
+    /** What was asked for and is not finished. When the app was closed in the middle, it goes on at the next start. */ private val open = app.getSharedPreferences("downloads", Context.MODE_PRIVATE)
+    private fun wanted() = open.getStringSet("wanted", emptySet()).orEmpty()
+    private fun want(id: String, on: Boolean) = open.edit { putStringSet("wanted", if (on) wanted() + id else wanted() - id) }
 
     init {
         scope.launch(Dispatchers.IO) {
             home.listFiles()?.filter { it.isFile }?.forEach { it.delete() }          // the downloads of version 1.0 are of no use any more
-            for (d in all) if (!done(d) && d.parts.any { p -> cable != null && File(cable, p.name).length() == p.bytes }) get(d.id)
+            for (d in all) if (!done(d) && (d.id in wanted() || d.parts.any { p -> cable != null && File(cable, p.name).length() == p.bytes })) get(d.id)
         }
     }
 
@@ -45,31 +54,37 @@ class Packs(private val app: Context, http: OkHttpClient, private val scope: Cor
     private fun made(bridge: String) = File(home, bridge).let { d -> (listOf(BRIDGE) + SMALL).all { File(d, it).exists() } }
     private fun done(d: Def) = d.bridges.all(::made) && d.parts.all { p -> d.bridges.any { p.name.startsWith("$it/") } || File(home, p.name).exists() }
     /** Only what makes sense for the two languages. */
-    fun list(both: Both): List<Pack> = synchronized(this) { all.filter { it.id == "hear" || (it.id == "english") == (Lang.En in both) || done(it) }.map { Pack(it.id, it.title, it.text, it.mb, done(it), progress[it.id], it.id in failed) } }
+    fun list(both: Both): List<Pack> = synchronized(this) { all.filter { it.id == "hear" || (it.id == "english") == (Lang.En in both) || done(it) }.map { Pack(it.id, it.title, it.text, it.mb, done(it), progress[it.id], it.id in failed, waits[it.id]) } }
+    /** Something is being downloaded, or waits for that. */ val busy get() = synchronized(this) { jobs.isNotEmpty() }
 
     fun get(id: String) { val d = all.first { it.id == id }
-        synchronized(this) { if (jobs[id]?.isActive == true) return; failed -= id; progress[id] = 0f
+        synchronized(this) { if (jobs[id]?.isActive == true) return; failed -= id; progress[id] = 0f; want(id, true)
             jobs[id] = scope.launch(Dispatchers.IO) {
                 val me = coroutineContext[Job]; var bad = false
                 fun mine() = jobs[id] === me
                 fun moved(n: Long) { synchronized(this@Packs) { if (mine()) progress[id] = n / d.bytes.toFloat() }; changed() }
                 try {
                     var before = 0L
-                    for (p in d.parts.filter { it.name.substringBefore('/') !in d.bridges }) { load(p) { moved(before + it) }; before += p.bytes }
+                    for (p in d.parts.filter { it.name.substringBefore('/') !in d.bridges }) { load(id, p) { moved(before + it) }; before += p.bytes }
                     for (b in d.bridges) {
                         val parts = d.parts.filter { it.name.startsWith("$b/") }
-                        if (!made(b)) { for (p in parts) { load(p) { moved(before + it) }; before += p.bytes }; ensureActive(); make(b) } else before += parts.sumOf { it.bytes }
+                        if (!made(b)) { for (p in parts) { load(id, p) { moved(before + it) }; before += p.bytes }; ensureActive(); make(b) } else before += parts.sumOf { it.bytes }
                     }
                 } catch (e: IOException) { bad = true; Log.w("SpeakForMe", "download of $id: ${e.message}") }
-                finally { synchronized(this@Packs) { if (mine()) { jobs -= id; progress -= id; if (bad) failed += id } }; changed() }
+                finally { synchronized(this@Packs) { if (mine()) { jobs -= id; progress -= id; waits -= id; if (bad) failed += id; if (done(d)) want(id, false) } }; changed() }
             }
         }
         changed()
     }
-    private suspend fun load(p: Fetch.Part, progress: (Long) -> Unit) {
+    private suspend fun load(id: String, p: Fetch.Part, progress: (Long) -> Unit) {
         val to = File(home, p.name).also { it.parentFile?.mkdirs() }; val near = cable?.let { File(it, p.name) }
         if (!to.exists() && near != null && near.length() == p.bytes) { Fetch.loading(to).let { near.copyTo(it, overwrite = true) } }      // its checksum is looked at like that of a download
-        fetch.get(p, to, progress); near?.delete()
+        while (true) {
+            // What is here already needs no internet, only its checksum is looked at.
+            while (!to.exists() && Fetch.loading(to).length() < p.bytes) { val w = wait(); if (synchronized(this) { if (w == null) waits.remove(id) else waits.put(id, w) } != w) changed(); if (w == null) break; delay(1_000) }
+            try { fetch.get(p, to, { wait() == null }, progress); break } catch (_: Fetch.Paused) {} catch (e: IOException) { if (wait() == null) throw e }
+        }
+        near?.delete()
     }
     /** Makes one file for the engine. It is there completely or not at all. */
     private fun make(b: String) {
@@ -78,9 +93,10 @@ class Packs(private val app: Context, http: OkHttpClient, private val scope: Cor
         if (wrong.isNotEmpty() || !half.renameTo(File(dir, BRIDGE))) { half.delete(); throw IOException("making $b: $wrong") }
         dir.listFiles()?.filter { it.name != BRIDGE && it.name !in SMALL }?.forEach { it.delete() }
     }
+    val roomMb get() = (home.usableSpace / 1_000_000).toInt()
     /** Is there room for it, with something to spare? While it is being made, a translator takes twice its size. */
     fun fits(id: String): Boolean { val d = all.first { it.id == id }; val there = d.parts.sumOf { p -> File(home, p.name).let { it.length() + Fetch.loading(it).length() } }; return d.bytes - there + (if (d.bridges.isEmpty()) 0 else 340_000_000L) + 200_000_000 < home.usableSpace }
-    fun stop(id: String) { synchronized(this) { jobs.remove(id)?.cancel(); progress -= id }; changed() }
+    fun stop(id: String) { synchronized(this) { jobs.remove(id)?.cancel(); progress -= id; waits -= id; want(id, false) }; changed() }
     fun delete(id: String) { stop(id); val d = all.first { it.id == id }; d.parts.map { it.name.substringBefore('/') }.distinct().forEach { File(home, it).deleteRecursively() }; changed() }
 
     companion object {

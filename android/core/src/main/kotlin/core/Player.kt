@@ -20,14 +20,9 @@ interface Track {
 }
 
 /**
- * Plays voices one after the other, while they are still arriving.
+ * Plays voices one after the other. A voice comes sentence by sentence, each one complete, and the next one while the one before still sounds.
  *
- * Google translates while somebody is still talking, so its voice comes in bits: a few words, a pause, the next words, and every bit
- * a little early or late. Played as it comes, it breaks off in the middle of words and crackles. So this waits until it has enough in hand,
- * and if it runs dry all the same, it fades out, gathers again, and fades in.
- *
- * One voice, one loudspeaker: it is switched on once and off once. It used to be switched off and on again for every quarter of a second that
- * arrived after "that was all" or in between the pieces of another voice, eight times in one sentence, and that was the worst crackling of all.
+ * One voice, one loudspeaker: it is switched on once and off once. It used to be switched off and on again in the middle of a sentence, and that was the worst crackling of all.
  *
  * The app is deaf while a voice sounds, so one promise matters most here: every voice that was handed over
  * gets its `ended`, whether it finished, was stopped, broke off, or never even started.
@@ -38,16 +33,20 @@ class Player(
     /** Milliseconds of nothing new after which a voice counts as finished, even if nobody said so. */ private val gap: Long = 1_500,
     /** The most a quiet voice is turned up. */ private val louder: Float = 1f,
 ) {
-    private class Piece(val voice: Long, /** null: that was all. */ val pcm: ShortArray?, val rate: Int, val age: Int, /** When it arrived. */ val at: Long = System.nanoTime() / 1_000_000, /** Not from Google: nothing to repair. */ val whole: Boolean = false, /** No voice yet, but there will be one. */ val soon: Boolean = false)
+    private class Piece(val voice: Long, /** null: that was all. */ val pcm: ShortArray?, val rate: Int, val age: Int, /** No voice yet, but there will be one. */ val soon: Boolean = false)
     private val pieces = LinkedBlockingDeque<Piece>()
     /** Goes up with every stop. Older pieces are not played any more. */
     @Volatile private var age = 0
 
-    /** `whole`: made on this phone in one piece. The repair of Google's stuck bits must keep its hands off it: it could take a long, even vowel for one. */
-    fun say(voice: Long, pcm: ShortArray, rate: Int, whole: Boolean = false) { if (pcm.isNotEmpty()) pieces += Piece(voice, pcm, rate, age, whole = whole) }
+    fun say(voice: Long, pcm: ShortArray, rate: Int) { if (pcm.isNotEmpty()) pieces += Piece(voice, pcm, rate, age) }
     fun finish(voice: Long) { pieces += Piece(voice, null, 0, age) }
     /** A voice will come soon. The loudspeaker needs a quarter of a second to wake up, and it does that now, with silence. */
     fun expect(rate: Int) { pieces += Piece(-1, null, rate, age, soon = true) }
+    @Synchronized fun stop() { age++ }
+    /** The loudspeaker broke in the middle of this voice, which has already been reported as ended. The rest of it is thrown away, up to its last piece. */
+    private var broken: Piece? = null
+    private fun thrown(p: Piece): Boolean { val b = broken ?: return false; if (b.voice != p.voice || b.age != p.age) return false; if (p.pcm == null) broken = null; return true }
+
     /** A loudspeaker that is awake already, for the next voice. Only the player's own thread touches it. */
     private class Awake(val track: Track, val rate: Int, val at: Long) { var written = 0L }
     private var ready: Awake? = null
@@ -60,21 +59,19 @@ class Player(
         }
         if (pieces.isEmpty() || age != p.age) sleep()
     }
-    @Synchronized fun stop() { age++ }
-    /** Milliseconds of voice to have in hand before it begins. A voice that ran dry doubles it, also for the next ones: on a bad network it is better to begin later than to break off. */
-    @Volatile private var need = cushion
-    /** Milliseconds to wait after the first piece of a voice, because the last voices came late by about as much. On an internet that stumbles all the time every second voice broke off without it: two clean ones, and it was forgotten. */
-    @Volatile private var hold = 0L
-    /** The loudspeaker broke in the middle of this voice, which has already been reported as ended. The rest of it is thrown away, up to its last piece. */
-    private var broken: Piece? = null
-    private fun thrown(p: Piece): Boolean { val b = broken ?: return false; if (b.voice != p.voice || b.age != p.age) return false; if (p.pcm == null) broken = null; return true }
 
-    init { Thread({ var over = 0L; while (true) { val p = pieces.takeFirst(); if (p.soon) { runCatching { wakeUp(p) }.onFailure { sleep() }; continue }; if (p.pcm == null && pieces.isEmpty()) sleep(); if (thrown(p)) continue; if (p.age == age && p.pcm != null) { pieces.putFirst(p); play(p.voice, p.age); sleep(); over = p.voice } else if (p.pcm != null && p.voice != over) { over = p.voice; ended(p.voice) } } }, name).apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() } }
+    init {
+        Thread({ var over = 0L; while (true) {
+            val p = pieces.takeFirst(); if (p.soon) { runCatching { wakeUp(p) }.onFailure { sleep() }; continue }
+            if (p.pcm == null && pieces.isEmpty()) sleep(); if (thrown(p)) continue
+            if (p.age == age && p.pcm != null) { pieces.putFirst(p); play(p.voice, p.age); sleep(); over = p.voice } else if (p.pcm != null && p.voice != over) { over = p.voice; ended(p.voice) }
+        } }, name).apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() }
+    }
 
     private fun play(voice: Long, mine: Int) {
         var track: Track? = null; var rate = 0; var written = 0L; var begun = false
         var all = false; var came = clock(); var news = came; var over = 0L       // came: the last piece. news: the last piece or the last sound handed to the loudspeaker. over: when the last sample will have been heard. 0 while more may come
-        val hand = Hand(louder); var mend = Mender(24_000); var flowing = false; var awake = 0L; var dry = 0; var torn = false; var first = 0L; var got = 0L; var late = 0L; var calm = true      // awake: when the loudspeaker is ready for a loud word. torn: it broke off in a word, so it was the network. Google's own pauses begin softly
+        val hand = Hand(louder); var flowing = false; var awake = 0L; var torn = false      // awake: when the loudspeaker is ready for a loud word. torn: the voice stopped where it was loud
         fun on() = age == mine
         fun left(t: Track) = (written - t.heard()).coerceIn(0, minOf(written, t.ahead.toLong()))
         fun put(t: Track, pcm: ShortArray, voiced: Boolean = true): Boolean {
@@ -91,15 +88,10 @@ class Player(
                 val i = pieces.iterator()
                 while (i.hasNext()) {
                     val p = i.next(); if (p.soon) { i.remove(); continue }; if (p.voice != voice || p.age != mine) { if (p.age == mine && p.pcm != null) others = true; continue }
-                    if (p.pcm != null && p.rate != rate) { if (track != null || hand.size > 0) { turn = true; break }; rate = p.rate; hand.at(rate); mend = Mender(rate) }
-                    i.remove(); came = clock(); news = came; all = p.pcm == null; p.pcm?.let {
-                        // How much later than it was needed did it come? A pause that Google makes between two phrases begins softly and does not count.
-                        if (first == 0L) first = p.at; val behind = p.at - first - (got - mend.cut * 1000L / rate); if (behind > 0) { if (calm) first += behind else late = maxOf(late, behind) }
-                        got += it.size * 1000L / p.rate; if (p.whole) { mend.rest().let { r -> if (r.isNotEmpty()) hand.add(r) }; hand.add(it) } else hand.add(mend.add(it)); calm = hand.soft
-                    }
+                    if (p.pcm != null && p.rate != rate) { if (track != null || hand.size > 0) { turn = true; break }; rate = p.rate; hand.at(rate) }
+                    i.remove(); came = clock(); news = came; all = p.pcm == null; p.pcm?.let(hand::add)
                 }
-                val last = all || turn || (others && clock() - came > still); val t = track; val step = rate / 50      // last: nothing more comes before this has to be out
-                if (last || clock() - news > gap) mend.rest().let { if (it.isNotEmpty()) hand.add(it) }
+                val last = all || turn || (others && clock() - came > STILL); val t = track; val step = rate / 50      // last: nothing more comes before this has to be out
                 if (over > 0) {                                                                     // everything was said
                     if (hand.size > 0) { over = 0; continue }                                       // and there is more after all
                     if (clock() < over) { if (t != null && left(t) < rate * 40 / 1000) { if (!put(t, ShortArray(step), voiced = false)) break } else Thread.sleep(5); continue }
@@ -113,43 +105,35 @@ class Player(
                         if (!warm(new)) { broken = Piece(voice, null, 0, mine); return }; continue
                     }
                     if (t != null && !warm(t)) { broken = Piece(voice, null, 0, mine); return }
-                    val whole = last || clock() - news > gap; val lead = if (begun) 0 else hand.lead                   // what is in front of the first word does not count as voice in hand
-                    if (hand.size > 0 && t != null && clock() >= awake && (whole || lead < hand.size && (hand.size - lead >= rate * need / 1000 || clock() - came > maxOf(still, need * still / cushion))) && (last || clock() - first >= hold)) {
-                        flowing = true; if (lead < hand.size) hand.skip(lead); hand.fadeIn(); if (!begun) { begun = true; started(voice) } else if (torn) { holes++; dry++; need = min(need * 2, 2_500) }
+                    val lead = if (begun) 0 else hand.lead                                          // what is in front of the first word
+                    if (hand.size > 0 && t != null && clock() >= awake) {
+                        flowing = true; if (lead < hand.size) hand.skip(lead); hand.fadeIn(); if (!begun) { begun = true; started(voice) } else if (torn) holes++
                     } else if (hand.size == 0 && (last || clock() - news > gap)) { if (t == null || !begun) break; level(0f); rest(t) } else Thread.sleep(5)
                     continue
                 }
                 val to = t ?: break
-                if (hand.size < step + hand.reserve && left(to) < rate * 60 / 1000) mend.rest().let { if (it.isNotEmpty()) hand.add(it) }
                 val out = when {
                     hand.size >= step + hand.reserve -> hand.take(step)
-                    last || left(to) < rate * 60 / 1000 -> { flowing = false; torn = !last && !hand.soft; hand.fadeOut() }       // the end, or nothing new came in time
+                    last || left(to) < rate * 60 / 1000 -> { flowing = false; torn = !last && !hand.soft; hand.fadeOut() }       // the end, or the next sentence is not ready yet
                     else -> { Thread.sleep(4); continue }
                 }
                 if (!put(to, out)) { broken = Piece(voice, null, 0, mine); return }
             }
-        } catch (_: Exception) { broken = Piece(voice, null, 0, mine) } finally {
-            runCatching { track?.close() }
-            if (begun) hold = if (late > 60) (late + 200).coerceAtMost(2_500) else hold / 2
-            if (begun && dry == 0) need = maxOf(cushion, need * 2 / 3)                     // the network is better again
-            level(0f); ended(voice)
-        }
+        } catch (_: Exception) { broken = Piece(voice, null, 0, mine) } finally { runCatching { track?.close() }; level(0f); ended(voice) }
     }
     private fun clock() = System.nanoTime() / 1_000_000
 
     companion object {
-        /** Milliseconds of voice to have in hand before it begins, and before it goes on after running dry. */ @Volatile var cushion = 700
-        /** Too little in hand and nothing new for this long: then what is there is said. Shorter, and it begins with one word and stops. */ @Volatile var still = 550
+        /** Milliseconds without anything new from this voice while another one is waiting: then this one is over. */ private const val STILL = 550
         /** The loudest that s and ch may be, out of 32767. */ @Volatile var hiss = 5_500
         /** Send the deep sounds to the small loudspeaker too. Only the test build does, to compare. */ @Volatile var deep = false
-        /** How often a voice ran dry since the app was started. */ @Volatile var holes = 0
+        /** How often a voice ran dry in the middle of a word since the app was started. */ @Volatile var holes = 0
         /** How often a loudspeaker was switched on. */ @Volatile var opened = 0
     }
 }
 
 /**
- * Google's general voices say s and ch as loud as the vowels: 90 to 100 percent of full loudness, in nearly every one of 14 recorded sentences on 29 December 2026.
- * In people, and in the voices made for one language, it is 10 to 25 percent. A small loudspeaker spits and crackles then, so only the part above 4.8 kHz is turned down, and only while it is too loud.
+ * Some voices say s and ch as loud as the vowels: 90 to 100 percent of full loudness. In people it is 10 to 25 percent. A small loudspeaker spits and crackles then, so only the part above 4.8 kHz is turned down, and only while it is too loud.
  */
 internal class Calmer(rate: Int) {
     private val n = 63; private val mid = n / 2; private val low = FloatArray(n); private val old = FloatArray(n); private var at = 0
@@ -193,7 +177,7 @@ internal class Hand(private val louder: Float) {
     fun add(pcm: ShortArray) { val a = pcm.copyOf(); soften(a); if (louder > 1 && !Player.deep) lighter.of(a); parts += a; size += a.size }
     private var lastLoud = false; private var zeros = 0
     /**
-     * Google sometimes drops its voice in the middle of a sound: 4377, 4463, 4530, 0, 0, 0. That is a loud crack.
+     * A voice may drop in the middle of a sound: 4377, 4463, 4530, 0, 0, 0. That is a loud crack.
      * Where the voice falls to nothing at once, the last 4 ms before it are let down gently. Where it jumps up out of nothing, it is let in gently.
      */
     private fun soften(a: ShortArray) {
@@ -207,7 +191,7 @@ internal class Hand(private val louder: Float) {
     /** What is left ends quietly, as people do before a pause. */
     val soft: Boolean get() { val a = look(size); for (i in maxOf(0, a.size - block * 3) until a.size) if (kotlin.math.abs(a[i].toInt()) > 700) return false; return true }
     /**
-     * How many samples there are in front of the first word. Google's voice opens its mouth first: one or two ticks of the lips, or a third of a second of breathing in, and then it speaks.
+     * How many samples there are in front of the first word. Some voices open their mouth first: one or two ticks of the lips, or a third of a second of breathing in, and then it speaks.
      * In a room nobody hears that, but out of a small loudspeaker, turned up, it is a crackle at the beginning (6 of 9 voices, 29 December 2026).
      * A word is what is loud, or not quite so loud for 30 ms. What hangs together with it belongs to it: the s, the k, the breath of a "kh". Everything, when there is no word yet.
      */
