@@ -115,7 +115,7 @@ Sound is never stored. The history is off until you switch it on. It holds text 
 2. `./gradlew :core:test`, then `./gradlew :app:assembleRelease :app:lintRelease :shots:test`.
 3. Look at the signature: `apksigner verify --print-certs app-release.apk` must say `ac10aad3…`.
 4. Install it over the old version on a real phone and talk to it.
-5. `gh release create v1.x.x Speak-for-Me-1.x.x.apk`.
+5. `gh release create v0.x.x Speak-for-Me-0.x.x.apk`.
 
 ## No reports to anybody
 
